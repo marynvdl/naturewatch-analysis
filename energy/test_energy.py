@@ -285,3 +285,46 @@ def test_the_burn_query_leaves_out_a_wind_farm_outline_but_keeps_its_turbines(co
     assert sprout.burn_file(con, sprout.sites_query("s", burn=True), "value", fgb, point_as_cell=True) == 1
     cells = sprout.burn(fgb, (x0, y0 - 10 * p, x0 + 10 * p, y0), all_touched=False)
     assert int((cells > 0).sum()) == 1 and cells[2, 2] == rules.SITE_VALUES["wind"]
+
+
+def test_a_wind_farm_outline_keeps_its_card_area_but_adds_no_heat():
+    props = tiles.properties({"class": "plant", "site_group": "wind", "area_m2": 52_000_000.0, "name": "Hornsea"})
+    assert props["area_m2"] == 52_000_000 and props["area_wind"] == 0 and props["n_wind"] == 1
+    turbine = tiles.properties({"class": "generator", "site_group": "wind", "area_m2": 0.0})
+    assert turbine["area_wind"] == 0 and turbine["n_wind"] == 1
+    solar = tiles.properties({"class": "plant", "site_group": "solar", "area_m2": 1_000_000.0})
+    assert solar["area_solar"] == 1_000_000
+
+
+def test_the_sites_archive_names_itself_and_its_attribution(tmp_path):
+    args = tiles.tippecanoe_args(tmp_path / "in.geojsons", tmp_path / "out.pmtiles")
+    assert args[args.index("-n") + 1] == "power-sites"
+    assert "OpenStreetMap" in args[args.index("-A") + 1]
+
+
+def test_the_tile_and_sites_plans(monkeypatch):
+    batch = load("batch")
+    empty = {"bytes": 0, "features": 0, "marked_cells": 0, "by_value": {}}
+    records = {b: {"block": b, "layers": {"power-lines": dict(empty), "power-sites": dict(empty)}} for b in batch.blocks.all_blocks()}
+    records["40N_000E"]["layers"]["power-lines"]["bytes"] = 5
+    monkeypatch.setattr(batch, "sprout_records", lambda: records)
+    plan = batch.tile_plan("tiles", None)
+    assert plan["shards"] and all(s["sources"] == ["40N_000E"] for s in plan["shards"])
+    assert "5-16-11" in {s["id"] for s in plan["shards"]}
+    seeds = {"40N_000E": {"power_classes": {"plant": 3, "power_pole": 9}}, "30S_020E": {"power_classes": {"power_tower": 4}}}
+    monkeypatch.setattr(batch, "seed_records", lambda: seeds)
+    assert batch.sites_plan(None)["blocks"] == ["40N_000E"]
+    with pytest.raises(SystemExit):
+        batch.sites_plan("30S_020E")
+    assert batch.sites_dest(batch.sites_plan("40N_000E")).endswith("/tiles/pilot/power-sites-40N_000E.pmtiles")
+    assert batch.sites_dest(batch.sites_plan(None)) == rules.SITES["tiles"]["path"]
+
+
+def test_the_sites_job_runs_on_the_tippecanoe_image():
+    batch = load("batch")
+    spec = batch.batch_job("gs://b/p/", "sites", 1, "duckdb.whl", False, "x.plan.json")
+    container = spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]
+    assert container["imageUri"] == batch.SITES_IMAGE and "run-sites --plan /tmp/in/x.plan.json" in container["commands"][1]
+    tiles_spec = batch.batch_job("gs://b/p/", "merge", 1, "pmtiles.whl", False, "m.plan.json")
+    assert "roads/tiles.py merge" in tiles_spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["commands"][1]
+    assert "--scratch gs://nature-watch-bucket/scratch/energy/" in tiles_spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["commands"][1]

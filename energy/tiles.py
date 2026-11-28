@@ -64,25 +64,36 @@ def lines(name: str) -> dict:
 
 
 def properties(row: dict) -> dict:
-    """The card attributes, and the per-group area and count that clusters sum."""
+    """The card attributes, and the per-group area and count that clusters sum.
+
+    A plant of an outline_only group, a wind farm, keeps its true area_m2 for the card but adds no area to the heat:
+    its outline holds the land or sea between turbines, and its turbines carry the heat. Approved on 28 November 2026.
+    """
     props = {k: v for k, v in row.items() if v is not None}
     group = props.pop("site_group")
     props["group"] = group
     props["area_m2"] = int(props.get("area_m2", 0))
-    props[f"area_{group}"] = props["area_m2"]
+    outline = props.get("class") == "plant" and group in rules.OUTLINE_ONLY
+    props[f"area_{group}"] = 0 if outline else props["area_m2"]
     props[f"n_{group}"] = 1
     return props
 
 
 def site_features(name: str):
-    """GeoJSON features with a Tippecanoe zoom range: a point to SITE_POINT_MAX_ZOOM, then the shape."""
-    import duckdb
+    """The window's features, from data/energy/sites/<name>.parquet."""
+    yield from site_features_from(DATA / "sites" / f"{name}.parquet")
 
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
+
+def site_features_from(path: Path, con=None):
+    """GeoJSON features with a Tippecanoe zoom range: a point to SITE_POINT_MAX_ZOOM, then the shape."""
+    if con is None:
+        import duckdb
+
+        con = duckdb.connect()
+        con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
     rows = con.execute(
         f"SELECT {', '.join(CARD)}, ST_AsGeoJSON(geometry), ST_AsGeoJSON(ST_PointOnSurface(geometry)), "
-        f"ST_GeometryType(geometry)::VARCHAR FROM read_parquet('{DATA / 'sites' / (name + '.parquet')}')"
+        f"ST_GeometryType(geometry)::VARCHAR FROM read_parquet('{path}')"
     ).fetchall()
     for row in rows:
         props = properties(dict(zip(CARD, row[: len(CARD)])))
@@ -101,6 +112,7 @@ def tippecanoe_args(source: Path, dest: Path) -> list[str]:
         accumulate += [f"--accumulate-attribute=area_{group}:sum", f"--accumulate-attribute=n_{group}:sum"]
     return [
         "tippecanoe", "-o", str(dest), "--force", "-l", "sites", "-Z", str(SITE_MIN_ZOOM), "-z", str(SITE_MAX_ZOOM),
+        "-n", "power-sites", "-N", f"{rules.SITES['title']} ({rules.SITES['id']})", "-A", rules.SITES["source"]["attribution"],
         "--cluster-densest-as-needed", f"--cluster-distance={CLUSTER_DISTANCE}", *accumulate,
         "--extend-zooms-if-still-dropping", "--detect-shared-borders", "--simplification=4", "-P", "--quiet", str(source),
     ]

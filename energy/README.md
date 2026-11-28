@@ -219,3 +219,32 @@ Each block COG keeps about 1.9 MB of empty 512-pixel tiles, so the sprouts are a
 | Standard disk, 100 GB a sprout machine | about 800 GB-hours | about $0.05 |
 
 About $0.50 in all, inside the approved $0.30–0.65 for the seed and one sprout run plus $0.20–0.45 for the rerun. Reading Overture and the seed inside the region cost nothing; the window check copied about 50 MB out. Storage is about $0.27 a month for the seed and $0.03 for the sprouts at $0.023 per GB.
+
+## Task 03 runs (28 November 2026)
+
+`energy/batch.py` gained `submit tiles`, `submit merge` and `submit sites`. The power-lines archive is the roads shard and merge flow, `roads/tiles.py` on the `power-lines` recipe, with its shards under the energy scratch prefix (`--scratch`). The power-sites archive is one task on the places image `places-tippecanoe:2.79.0`: it copies each seed block with a plant, generator or substation row, writes its kept sites with `sites_query` (wind outlines included), writes the GeoJSON features, runs Tippecanoe, checks the zooms and publishes with the cache header. A wind farm outline writes `area_wind` 0, as the user chose on 28 November 2026, so its turbines carry the heat.
+
+**Pilots.** Submitted at 11:58 UTC:
+
+- `energy-2026-10-tiles-pilot-5-15-11-202611281157`: the power-lines shard `5-15-11` (11.25°W–0°, 40.98–48.92°N, holding most of the Gironde window), one spot `e2-standard-2`. It writes to `gs://nature-watch-bucket/scratch/energy/seed-infrastructure-overture-2026-10-21/tiles/shards/`, where the full run would.
+- `energy-2026-10-sites-pilot-40n-000e-202611281158`: the power-sites archive of block `40N_000E`, one spot `e2-standard-8`. It writes `.../tiles/pilot/power-sites-40N_000E.pmtiles`.
+
+```bash
+gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Pilot results.**
+
+- Power-lines shard `5-15-11`: 154 s of job, 147 s for the shard, peak 0.42 GB. 2,148 tiles (1,564 at zoom 11), 10,938,912 bytes, about 5.1 KB a tile. Of the tiles wholly inside both the Gironde window and the shard, all 132 match the task 01 window archive byte for byte. The task 02 edge-tie segment is east of 0°, in the next shard.
+- Power-sites `40N_000E`: 44 s of job, 23 s reading and writing the sites, 11 s of Tippecanoe, peak 1.1 GB. 32,903 sites, 52,181 features written, 16,893,275 bytes, zooms 2–14, the largest tile 28,946 bytes at zoom 5. In the Gironde window east of 0° (the part in this block), zooms 14 and 12 hold the same 185 and 156 features as the task 01 window archive, with the same attributes. At zoom 10, one substation is merged with a neighbour in the pilot (`point_count` 2, the areas summed) and not in the window archive: Tippecanoe merges by the density of the whole tile, and the pilot's tile holds sites outside the window. The block has 94 wind plant outlines (3.16 km²) and 11,074 turbines.
+
+**Revised cost, from the pilots.** For approval before the full jobs. Spot prices about $0.035 an hour for `e2-standard-2`, $0.07 for `e2-standard-4` and $0.14 for `e2-standard-8`.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Power-lines shards | 470 more shards over 266 blocks with lines. The pilot drew 2,148 tiles in 147 s (68 ms a tile) from one of the densest blocks; 60,000–140,000 tiles in all, plus 20–40 s of start-up and copies a shard | spot `e2-standard-2`, 30 GB `pd-standard`, 12 at a time, 4–8 task-hours, about 30–60 minutes of wall time | about $0.15–0.30, plus about $0.02 of disk | 0.3–0.7 GB of shards in scratch until the merge deletes them | |
+| Power-lines merge | upper zooms, the merge, 16 sample subtrees rebuilt from the VRT, upload, cache header, Range check | one spot `e2-standard-4`, 15–30 minutes | about $0.02–0.04 | 0.3–0.7 GB | about $0.01–0.02 |
+| Power-sites | about 300 seed blocks with site rows (11.6 GB fetched inside the region), about 0.9 million sites, then one Tippecanoe run | one spot `e2-standard-8`, 100 GB `pd-standard`, 30–60 minutes | about $0.07–0.14 | 0.4–0.8 GB (510 bytes a site in the pilot) | about $0.01–0.02 |
+
+About $0.25–0.50 in all, against $0.30–0.80 in the task 01 estimate. Both pilots used about 4 machine-minutes, under $0.01. The full shard job skips `5-15-11`, done by the pilot.

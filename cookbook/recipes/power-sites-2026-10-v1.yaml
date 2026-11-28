@@ -78,5 +78,7 @@ tiles:
   # To point_max_zoom each site is a point inside it, for the client's heatmap; from the next zoom, its shape.
   # Crowded points merge (Tippecanoe --cluster-densest-as-needed, cluster_distance px), keeping point_count and summing
   # area_m2 and, per group g, area_<g> and n_<g>. The heatmap's colours and weights are set in the client.
+  # A plant of an outline_only group (a wind farm) keeps its area_m2 for the card but writes area_<g> 0, so its
+  # turbines carry the heat. Approved by the user on 28 November 2026.
   point_max_zoom: 9
   cluster_distance: 12
