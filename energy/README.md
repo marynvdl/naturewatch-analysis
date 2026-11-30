@@ -265,3 +265,13 @@ gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-
 gcloud batch tasks list --job=<job> --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+Both first submissions failed:
+
+- The shard job finished 470 of 471 shards in 51 minutes. Shard `5-22-3` (task 450) built its tiles, but the upload of its record failed with a storage error (`DoSinglePartPUT ... failed`). Batch retries only preemptions, so it stopped.
+- The sites job failed in 15 s on its first block, `70N_180W`. That block keeps no sites, and DuckDB 2.0 writes an empty COPY's geometry as BLOB, which `ST_AsGeoJSON` cannot read. `run_sites` now skips a block with no kept sites (fc14bd7).
+
+Resubmitted at 14:44 UTC:
+
+- `energy-2026-10-tiles-202611301444`: the same 471 tasks; the 470 shards with records exit at once.
+- `energy-2026-10-sites-202611301445`: the power-sites archive, as above.
