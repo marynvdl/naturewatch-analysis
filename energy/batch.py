@@ -250,8 +250,14 @@ def run_sites(plan: dict, work: Path) -> dict:
             record = rb.read_record(seed_object(block, "json"))
             local = rb.fetch_seed(rules.LINES, block, record, cache)
             dest = sites_dir / f"{block}.parquet"
-            con.execute(f"COPY ({esprout.sites_query(f'read_parquet({chr(39)}{local}{chr(39)})')}) TO '{dest}' (FORMAT parquet)")
+            kept = con.execute(
+                f"COPY ({esprout.sites_query(f'read_parquet({chr(39)}{local}{chr(39)})')}) TO '{dest}' (FORMAT parquet)"
+            ).fetchone()[0]
             local.unlink()
+            if not kept:  # every power row was dropped; an empty file has no geometry type to read
+                dest.unlink()
+                print(f"{block}: no kept sites", flush=True)
+                continue
             for feature in etiles.site_features_from(dest, con):
                 handle.write(json.dumps(feature) + "\n")
                 written += 1
