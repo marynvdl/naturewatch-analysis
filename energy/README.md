@@ -252,3 +252,16 @@ gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-38
 | Power-sites | about 300 seed blocks with site rows (11.6 GB fetched inside the region), about 0.9 million sites, then one Tippecanoe run | one spot `e2-standard-8`, 100 GB `pd-standard`, 30–60 minutes | about $0.07–0.14 | 0.4–0.8 GB (510 bytes a site in the pilot) | about $0.01–0.02 |
 
 About $0.25–0.50 in all, against $0.30–0.80 in the task 01 estimate. Both pilots used about 4 machine-minutes, under $0.01. The full shard job skips `5-15-11`, done by the pilot.
+
+**Full runs.** Approved by the user on 30 November 2026. Submitted at 13:23 UTC from commit 673aa0c:
+
+- `energy-2026-10-tiles-202611301323`: the power-lines shards, 471 tasks, one per zoom 5 tile with lines, on spot `e2-standard-2`, 12 at a time. A shard with a record is skipped, so `5-15-11` from the pilot is not redone. It writes to `gs://nature-watch-bucket/scratch/energy/seed-infrastructure-overture-2026-10-21/tiles/shards/`.
+- `energy-2026-10-sites-202611301324`: the power-sites archive, 317 seed blocks with site rows, one task on spot `e2-standard-8` with the places Tippecanoe image. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-sites.pmtiles` and its record under `.../tiles/`.
+
+The merge (`python energy/batch.py submit merge --approved`) goes in once every shard has a record. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-lines.pmtiles`.
+
+```bash
+gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=<job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210   # cancel
+```
