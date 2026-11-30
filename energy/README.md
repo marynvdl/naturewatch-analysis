@@ -275,3 +275,7 @@ Resubmitted at 14:44 UTC:
 
 - `energy-2026-10-tiles-202611301444`: the same 471 tasks; the 470 shards with records exit at once.
 - `energy-2026-10-sites-202611301445`: the power-sites archive, as above.
+
+Both succeeded. The shard job took 20 minutes, redoing `5-22-3`, so all 471 shards have records. The sites job took 13.5 minutes: 317 blocks, 2,180,922 features written, 457 s reading and writing sites, 327 s of Tippecanoe, peak 1.3 GB. It published `power-sites.pmtiles`, 457,136,683 bytes, with `Cache-Control: public, max-age=31536000, immutable`. The largest tiles are 154 KB at zoom 2, 161 KB at zoom 4, 90 KB at zoom 5 and 14 KB at zoom 9, under Tippecanoe's 500 KB limit, so no tile merged more than the 2 px.
+
+The merge was submitted at 17:15 UTC as `energy-2026-10-merge-202611301715`, one spot `e2-standard-4`. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-lines.pmtiles`.
