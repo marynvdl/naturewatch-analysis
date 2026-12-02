@@ -1,0 +1,61 @@
+# Hand-edited catalog for water works, part of the Water layer (task 01 of the Water parcel in naturewatch-app).
+# Canals, weirs, water pipelines and wastewater ponds from OpenStreetMap through Overture: a sprout on the stats grid
+# and vector PMTiles. The schema counts and the sample figures are in water/README.md.
+# Classes approved by the user on 2 December 2026. water/rules.py reads the rules below.
+id: water-works-2026-10-v1
+title: Overture water works, release 2026-10-21.0
+source:
+  name: Overture Maps base, infrastructure and water (OpenStreetMap)
+  url: https://docs.overturemaps.org/guides/base/
+  release: 2026-10-21.0
+  licence: ODbL-1.0
+  attribution: © OpenStreetMap contributors, Overture Maps Foundation
+period: {start: 2026-10-21, end: 2026-10-21}
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+works:
+  # Ditches and drains are left out: many are small or natural streams. Water towers, covered reservoirs, tanks,
+  # fountains and drinking water are left out too. No treatment plant or pumping station is in Overture
+  # base/infrastructure or land use, so wastewater ponds stand in for treatment works.
+  kinds:
+    canal: {theme: water, subtype: canal, classes: [canal]}
+    weir: {theme: infrastructure, subtype: water, classes: [weir]}
+    # A pipeline is kept buried or not (the user chose to keep buried ones), when its substance is water. An untagged
+    # pipeline may carry oil or gas, which the Oil and Gas parcel draws, so it is left out.
+    pipeline: {theme: infrastructure, subtype: utility, classes: [pipeline],
+               substance: [water, drinking_water, raw_water, irrigation, sewage, wastewater, waste_water, rainwater]}
+    wastewater: {theme: water, subtypes: [wastewater], classes: [wastewater]}
+  card:
+    name: name
+    operator: source_tags['operator']
+    usage: coalesce(source_tags['usage'], source_tags['substance'])
+    location: source_tags['location']
+    osm_id: osm_id
+seed:
+  infrastructure:
+    id: seed-infrastructure-overture-2026-10-21
+    path: gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/
+  water:
+    # The seed of dams-2026-10-v1.
+    id: seed-water-overture-2026-10-21
+    path: gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/
+sprout:
+  id: water-works-2026-10-v1
+  path: gs://nature-watch-bucket/sprouts/water-works/2026-10/v1/
+  # A line marks every cell it touches, a polygon the cells whose centre it holds, a point the cell it falls in.
+  # The highest value wins.
+  burn: {polygons: cell_centre, lines: all_touched, points: cell}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    kind: {0: none, 1: canal, 2: weir, 3: pipeline, 4: wastewater}
+tiles:
+  # The archive of dams-2026-10-v1, which holds the zooms. Approved by the user on 2 December 2026.
+  path: gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles
+  layers:
+    # Lines and ponds from min_zoom with `kind`, and the card from card_min_zoom.
+    works: {min_zoom: 6, card_min_zoom: 10}

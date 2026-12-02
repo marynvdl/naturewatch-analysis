@@ -148,3 +148,28 @@ How the ranges were made:
 - **Power-sites tiles.** 1–4 million sites at 330–580 bytes each in the windows' archives.
 
 One-off compute is about $0.55–1.6. The seed is most of the storage, about $0.35–0.40 a month in all. A column read of `subtype` and `class` from a few files in the task 02 pilot would narrow the kept share before the full run.
+
+## dams-2026-10-v1 and water-works-2026-10-v1
+
+`recipes/dams-2026-10-v1.yaml` and `recipes/water-works-2026-10-v1.yaml` name the Water layer's seeds, sprouts and one archive. Dams and reservoirs come from Global Dam Watch v1.0 and OpenStreetMap; water works from OpenStreetMap. Both read the Energy seed of `base/infrastructure` and a new seed of Overture `base/water`. The dataset comparison, the rules and the sample figures are in [`water/README.md`](../water/README.md).
+
+### Expected cost, written 2 December 2026 before any job
+
+Scaled from the task 01 sample. The `base/water` footers (`data/water/footers-base-water.json`) give 66,814,038 rows in 32 files and 4,480 row groups, 28,779,312,170 compressed bytes. The windows keep 34% of their `base/water` rows (reservoirs, canals and wastewater), but streams and rivers are a larger share of the world than of the windows, so the kept share is taken as 10–34%. The Energy seed holds 1,056,858 `water` rows (dams and weirs are 92–98% of them in the windows) and 2,180,019 `utility` rows (water pipelines about 5%). Reading Overture costs this project nothing. Storage is $0.023 per GB a month.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Water seed (task 02) | DuckDB reads `base/water` once, 28.8 GB, and keeps the reservoir, canal and wastewater rows as GeoParquet by 10° block | spot `e2-standard-4`, 2–4 task-hours | about $0.15–0.30 | 3–10 GB | about $0.07–0.23 |
+| Global Dam Watch seed (task 02) | the 57 MB geodatabase as two GeoParquet files, written on the laptop and uploaded | laptop | none | about 0.06 GB | under $0.01 |
+| Sprouts (task 02) | burn `dams` and `water-works` per 10° block, with VRTs and STAC | spot `e2-highmem-2`, 4–8 task-hours | about $0.20–0.40 | 1.4–3 GB | about $0.03–0.07 |
+| Tiles (task 03) | write the kept features, then one Tippecanoe run for `water.pmtiles` | one spot `e2-standard-8`, 1–3 hours | about $0.10–0.30 | 1.5–4 GB | about $0.04–0.09 |
+
+How the ranges were made:
+
+- **Water seed.** The Energy seed read 13.9 GB and 159 million rows in about 1.3 machine-hours with start-up. This theme is twice the bytes and less than half the rows.
+- **Kept features.** About 1 million dams and weirs, 0.1–0.2 million water pipelines, and 3–10 million reservoirs, canals and wastewater ponds, with Global Dam Watch's 76,440 dams and reservoirs.
+- **Sprouts.** As Energy: a block's time is mostly its 40,000 × 40,000-cell arrays, two passes a layer here. About 300–400 blocks have water features. Each block COG carries about 1.9 MB of empty tiles, and the windows add 120–200 KB of `dams` and 90–110 KB of `water-works` per 4 square degrees.
+- **Tiles.** 4–11 million features at 366–378 bytes each in the windows' archives.
+
+One-off compute is about $0.45–1.0. Storage is about $0.15–0.40 a month in all, most of it the water seed.
+
