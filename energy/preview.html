@@ -121,24 +121,26 @@ const inWindow = () => {
   for (const [name, b] of Object.entries(C.windows)) if (c.lng >= b[0] - 3 && c.lng <= b[2] + 3 && c.lat >= b[1] - 3 && c.lat <= b[3] + 3) return name;
   return current;
 };
-const url = name => `${location.origin}/tiles/${name}`;
+// The published archives with --remote, else the window archives in data/energy/tiles.
+const SOURCES = C.remote ? ['all'] : Object.keys(C.windows);
+const archive = (kind, w) => C.remote ? `${C.remote}/${kind}.pmtiles` : `${location.origin}/tiles/${kind}-${w}.pmtiles`;
 const IDS = [];
 
 function add(id, spec) { map.addLayer({ id, ...spec }); IDS.push(id); }
 function clear() {
   while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
-  for (const s of ['lines', 'sites']) for (const w of Object.keys(C.windows)) if (map.getSource(`${s}-${w}`)) map.removeSource(`${s}-${w}`);
+  for (const s of ['lines', 'sites']) for (const w of SOURCES) if (map.getSource(`${s}-${w}`)) map.removeSource(`${s}-${w}`);
 }
 
 function draw() {
   clear();
-  for (const w of Object.keys(C.windows)) {
+  for (const w of SOURCES) {
     if (linesBox.checked) {
-      map.addSource(`lines-${w}`, { type: 'raster', url: url(`power-lines-${w}.pmtiles`), tileSize: 512, maxzoom: TOP });
+      map.addSource(`lines-${w}`, { type: 'raster', url: archive('power-lines', w), tileSize: 512, maxzoom: TOP });
       add(`lines-share-${w}`, { type: 'raster', source: `lines-${w}`, maxzoom: TOP, paint: sharePaint(LINE_SHARE) });
       add(`lines-volt-${w}`, { type: 'raster', source: `lines-${w}`, minzoom: TOP, paint: classPaint(Object.entries(VOLTS).map(([k, [, c]]) => [Number(k), c])) });
     }
-    map.addSource(`sites-${w}`, { type: 'vector', url: url(`power-sites-${w}.pmtiles`) });
+    map.addSource(`sites-${w}`, { type: 'vector', url: archive('power-sites', w) });
     const src = { source: `sites-${w}`, 'source-layer': 'sites' };
     add(`sites-fill-${w}`, { ...src, type: 'fill', minzoom: POINT_MAX + 1, filter: ['!=', ['geometry-type'], 'Point'],
       paint: { 'fill-color': groupColour, 'fill-opacity': 0.45, 'fill-outline-color': groupColour } });

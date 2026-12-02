@@ -279,3 +279,14 @@ Resubmitted at 14:44 UTC:
 Both succeeded. The shard job took 20 minutes, redoing `5-22-3`, so all 471 shards have records. The sites job took 13.5 minutes: 317 blocks, 2,180,922 features written, 457 s reading and writing sites, 327 s of Tippecanoe, peak 1.3 GB. It published `power-sites.pmtiles`, 457,136,683 bytes, with `Cache-Control: public, max-age=31536000, immutable`. The largest tiles are 154 KB at zoom 2, 161 KB at zoom 4, 90 KB at zoom 5 and 14 KB at zoom 9, under Tippecanoe's 500 KB limit, so no tile merged more than the 2 px.
 
 The merge was submitted at 17:15 UTC as `energy-2026-10-merge-202611301715`, one spot `e2-standard-4`. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-lines.pmtiles`.
+
+**Run record.** The merge succeeded in 4.8 minutes (290 s; 66 s fetching shards, 15 s building, peak 0.96 GB) and deleted the shards. It rebuilt 16 sample subtrees from zoom 8 out of the power-lines VRT and compared 751 tiles, all equal. Both archives answer a Range request with 206 and `Access-Control-Allow-Origin` for `http://localhost:5173`, carry `Cache-Control: public, max-age=31536000, immutable`, and name the release and attribution in their metadata.
+
+| Archive | Tiles or features | Bytes | Largest tile by zoom | Task-hours | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| `power-lines.pmtiles` | 303,145 tiles (280 at zoom 5, 23,198 at 9, 199,030 at 11) from 280 shards with lines | 625,487,469 | as the shards: 5.1 KB a tile on average | 4.7 on `e2-standard-2` for the shards, 0.08 on `e2-standard-4` for the merge | 0.46 GB a shard, 0.96 GB the merge |
+| `power-sites.pmtiles` | 2,180,922 features from 317 blocks; 1,337,618 tiles, zooms 2–14 | 457,136,683 | 154 KB at 2, 161 KB at 4, 90 KB at 5, 14 KB at 9, 24 KB at 10, 16 KB at 14 | 0.23 on `e2-standard-8` | 1.3 GB |
+
+Cost: about $0.17 for the shards, $0.03 for the sites job, under $0.01 for the merge and for the pilots and failed first runs together, and about $0.01 of disk: about $0.22 in all, against $0.25–0.50 estimated after the pilots and $0.30–0.80 in task 01. The two archives hold 1.08 GB, about $0.02 a month.
+
+**Check the published archives.** `python energy/preview.py --remote` serves the page on `http://localhost:8766/preview.html` reading the published archives, with a North Sea window beside the sample windows.
