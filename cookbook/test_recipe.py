@@ -32,12 +32,14 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "cropland-2024-v2.yaml",
         "cropland-2024-v3.yaml",
         "cropland-2024.yaml",
+        "dams-2026-10-v1.yaml",
         "places-ecoregions.yaml",
         "places-protected-areas.yaml",
         "places-recognitions.yaml",
         "power-lines-2026-10-v1.yaml",
         "power-sites-2026-10-v1.yaml",
         "roads-2026-10-v1.yaml",
+        "water-works-2026-10-v1.yaml",
     ]
     recipe = dict(loaded)["cropland-2024.yaml"]
     assert recipe["id"] == "cropland-2024"
@@ -244,3 +246,22 @@ def test_the_energy_recipes_share_the_release_seed_and_grid():
     assert set(groups) == {name for value, name in sites["sprout"]["bands"]["source"].items() if value > 0} - {"substation"}
     sources = [s for values in sites["sites"]["sources"].values() for s in values]
     assert len(sources) == len(set(sources))
+
+
+def test_the_water_recipes_share_the_seeds_grid_and_archive():
+    recipes = dict(load_recipes())
+    dams, works = recipes["dams-2026-10-v1.yaml"], recipes["water-works-2026-10-v1.yaml"]
+    for recipe in (dams, works):
+        assert recipe["id"] == recipe["sprout"]["id"]
+        assert recipe["grid"] == {"crs": "EPSG:4326", "pixel_size_deg": 0.00025, "origin": [-180, 90], "dtype": "uint8"}
+        assert recipe["seed"]["infrastructure"]["path"] == "gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/"
+        assert recipe["seed"]["water"]["path"] == "gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/"
+        assert recipe["tiles"]["path"] == "gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles"
+    assert dams["sources"]["gdw"]["licence"] == "CC-BY-4.0"
+    assert dams["sources"]["overture"]["release"] == works["source"]["release"] == "2026-10-21.0"
+    assert dams["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/dams/2026-10/v1/"
+    assert works["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/water-works/2026-10/v1/"
+    assert dams["sprout"]["bands"]["kind"] == {0: "none", 1: "reservoir", 2: "dam"}
+    assert works["sprout"]["bands"]["kind"] == {0: "none", 1: "canal", 2: "weir", 3: "pipeline", 4: "wastewater"}
+    assert set(works["works"]["kinds"]) == {"canal", "weir", "pipeline", "wastewater"}
+    assert (dams["tiles"]["min_zoom"], dams["tiles"]["max_zoom"]) == (2, 13)

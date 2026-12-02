@@ -1,0 +1,106 @@
+# Water
+
+The Water layer's two sprouts and one archive: `dams` (dams and reservoirs) and `water-works` (canals, weirs, water pipelines and wastewater ponds). The recipes are `cookbook/recipes/dams-2026-10-v1.yaml` and `water-works-2026-10-v1.yaml`. The parcel is Water in naturewatch-app.
+
+Task 01 ran these on the laptop for two windows. The user approved the classes and card attributes, and that every OpenStreetMap dam and reservoir is kept with no size floor, on 2 December 2026. The tile settings were approved the same day, after the sample.
+
+## Run
+
+```
+gcloud storage cp gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/{30S_020E,40S_020E,10N_100E,20N_100E}.parquet data/water/seed-blocks/
+python water/seed.py infra          # water and utility rows of those blocks in each window
+python water/seed.py basewater      # Overture base/water in each window
+python water/seed.py landuse        # Overture base/land_use in each window (the treatment-plant check)
+python water/seed.py gdw            # Global Dam Watch in each window, from data/water/gdw/GDW_v1_0.gdb
+python water/seed.py schema         # data/water/schema-classes.csv and schema-tags.csv
+python water/sprout.py features orange && python water/sprout.py window orange
+python water/tiles.py orange        # data/water/tiles/water-orange.pmtiles
+python water/render.py check orange --bbox 25.44 -30.66 25.58 -30.58 --zoom 14   # both sources over imagery
+python water/render.py sample orange --zoom 8 --scale 2                          # the archive at a zoom
+python -m pytest water
+```
+
+Global Dam Watch v1.0 is downloaded once from figshare (`GDW_v1_0_gdb.zip`, 57,476,758 bytes, and `GDW_TechDoc_v1_0.pdf`) and unzipped in `data/water/gdw/`. Use the analysis venv (`.venv/bin/python`), which has DuckDB and GDAL. Imagery is Esri World Imagery, cached in `data/water/imagery/`.
+
+## Windows
+
+`boxes.yaml` names two 2° windows: `orange` (24.5–26.5°E, 31–29°S: Gariep and Vanderkloof dams, the Orange-Riet irrigation canals and Karoo farm dams) and `laos` (103.5–105.5°E, 17.3–19.3°N: Nam Theun 2, Nam Gnouang, Nam Ngiep I and Nam Theun I, with north-east Thailand and a strip of Vietnam). Nam Ngum, named in the task, is 1.5° west of Nam Theun 2, so it is not in the window.
+
+## Dam datasets
+
+| | Global Dam Watch v1.0 | GRanD v1.3 | GOODD v1 |
+| --- | --- | --- | --- |
+| Published | 25 July 2024, figshare `10.6084/m9.figshare.25988293` | before 2024 | 2020 |
+| Licence | CC BY 4.0 (figshare record) | not stated on its page | not stated on its page |
+| Dams | 41,145 points | 7,320 | 38,660 |
+| Reservoirs | 35,295 polygons | yes | none |
+| Card fields | name, reservoir, river, country, year, height, length, area, capacity, power, main use, and more | | |
+
+Global Dam Watch is used. It holds GRanD's final update and 25,931 of GOODD's dams, and Global Dam Watch says both are no longer updated outside it, so neither was downloaded on its own. A missing number is `-99`. Names are those of the source, so Gariep is "Hendrik Verwoerd" and Vanderkloof "P.K. le Roux"; a matched OpenStreetMap name goes first on the card.
+
+## What the windows hold
+
+Rows by theme and class are in `data/water/schema-classes.csv` and `schema-tags.csv` (not committed).
+
+| | Orange | Laos |
+| --- | --- | --- |
+| Energy seed `water` | 198 dam lines, 22 dam polygons, 97 weir lines, 5 fountains | 199 dam lines, 85 dam polygons, 25 weirs, 9 breakwaters, 15 fountains and drinking water |
+| Energy seed `utility` | 16 pipelines, 25 covered reservoirs, 17 water towers, 65 silos, 20 tanks | 7 pipelines, 7 water towers, 1 tank |
+| Pipelines by `substance` and `location` | 6 water underground (90.9 km), 2 water overground, 8 untagged | 4 water underground (8.9 km), 3 untagged |
+| `base/water` reservoirs | 328 reservoir, 6 basin polygons (476 km²) | 1,699 reservoir, 8 basin polygons (789 km²) |
+| `base/water` canals | 432 canal (730 km), 266 ditch, 69 drain | 92 canal (227 km), 189 ditch, 85 drain |
+| `base/water` wastewater | 7 `wastewater/sewage`, 36 `water/wastewater` polygons (24 ha) | none |
+| Land use | no treatment plant or pumping station class | none |
+
+Canals and reservoirs are in Overture `base/water`, not in infrastructure, so Water needs a seed of that theme. No treatment plant or pumping station is in infrastructure, land use or the tags of either (a search of the raw tags for wastewater, sewage, pumping and treatment found none); wastewater ponds stand in for treatment works, and plants stay in the parcel's Deferred list.
+
+## Dams compared
+
+An OpenStreetMap dam within 0.01° (about 1 km) of a Global Dam Watch dam, or 0.002° of its reservoir, is matched.
+
+| | Orange | Laos |
+| --- | --- | --- |
+| Global Dam Watch dams (GRanD, GOODD, other) | 41 (8, 31, 2) | 33 (5, 21, 7) |
+| Global Dam Watch reservoirs | 39, 409 km² | 27, 654 km² |
+| Of that, covered by OpenStreetMap water polygons | 400 km² | 585 km² |
+| Global Dam Watch dams with an OpenStreetMap dam within 1 km | 14 | 15 |
+| OpenStreetMap dams matched | 19 of 220 | 21 of 284 |
+| Unmatched OpenStreetMap dams with no reservoir: under 50 m, 50–100 m, 100–300 m, longer | 19, 15, 48, 53 | 63, 23, 23, 8 |
+| OpenStreetMap reservoirs outside Global Dam Watch: under 1 ha, 1–10 ha, 10–100 ha, over 1 km² | 119, 152, 39, 0 | 1,157, 380, 122, 23 (77 km²) |
+
+Over imagery (`render.py check`):
+
+- Gariep and Nam Theun 2: both sources agree on the reservoir, and the OpenStreetMap line sits on the dam wall.
+- The largest Global Dam Watch dams without an OpenStreetMap dam (GOODD, 0.7 km² near 24.64°E 29.11°S; 11 km² near 103.72°E 18.31°N) are real water bodies, with outlines coarser than the imagery.
+- Ngàn Trươi in Vietnam (105.44°E 18.36°N), 30 km² behind dams OpenStreetMap maps, is not in Global Dam Watch.
+- Unmatched OpenStreetMap dams with no reservoir are farm dams with water behind them (26.0°E 30.03°S) and, under about 50 m, check dams or culverts on streams (104.2°E 17.37°N). The user chose to keep them all: small dams still change a stream.
+
+## Rules
+
+As the recipes hold them:
+
+- **`dams`**, `kind` 1 reservoir, 2 dam. Every Global Dam Watch dam (a point) and reservoir. Every OpenStreetMap dam, line or polygon. Every OpenStreetMap reservoir or basin that does not meet a Global Dam Watch reservoir. A reservoir marks the cells whose centre it holds, a dam line every cell it touches, a dam point its own cell; the dam wins.
+- **`water-works`**, `kind` 1 canal, 2 weir, 3 pipeline, 4 wastewater. Canals (`base/water` class `canal`, irrigation included; ditches and drains left out). Weirs. Pipelines whose `substance` is water, sewage, wastewater, irrigation or rainwater, buried or not; untagged pipelines are left out, since they may carry oil or gas. Wastewater ponds. The highest value wins.
+- **Cards.** A Global Dam Watch dam or reservoir: name (a matched OpenStreetMap name first, the Global Dam Watch name as `alt_name`), reservoir, river, country, year, height, length, area, capacity, power, main use. An OpenStreetMap dam or reservoir: name, operator, start date, area, OpenStreetMap id. A water work: kind, name, operator, usage, location, OpenStreetMap id.
+
+## Sample
+
+**Sprouts** (`sprout.py window`), 8,000 × 8,000 cells a window, under a second each, peak about 1 GB:
+
+| | Features | Marked cells | COG bytes |
+| --- | --- | --- | --- |
+| `dams` Orange | 616: 41 + 220 dams, 39 + 316 reservoirs | 636,130 reservoir, 3,256 dam | 121,037 |
+| `dams` Laos | 2,034: 33 + 284 dams, 27 + 1,690 reservoirs | 942,856 reservoir, 3,595 dam | 201,419 |
+| `water-works` Orange | 580: 432 canals, 97 weirs, 8 pipelines, 43 ponds | 30,478 canal, 521 weir, 1,742 pipeline, 358 wastewater | 113,287 |
+| `water-works` Laos | 121: 92 canals, 25 weirs, 4 pipelines | 9,844 canal, 75 weir, 434 pipeline | 87,504 |
+
+**Tiles** (`tiles.py`), one archive `water.pmtiles` with layers `dams`, `reservoirs` and `works`, zooms 2–13. Dams are dots to zoom 9, Global Dam Watch from zoom 2 and OpenStreetMap from zoom 7, then shapes with the card. Reservoirs are polygons at every zoom, works lines and ponds from zoom 6; both carry the card from zoom 10.
+
+| | Features written | Bytes | Largest tile | Wall time | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| Orange | 2,374 | 437,909 | 5,985 (zoom 10) | 0.8 s | 83 MB |
+| Laos | 4,292 | 813,376 | 17,403 (zoom 8) | 1.2 s | 99 MB |
+
+Zoom 14 added a third to the bytes in a first build, with every tile under 2 KB, so the top zoom is 13 and the map overzooms. Every OpenStreetMap dam as a dot from zoom 2 covered the windows at zoom 4 and 8, which is why they start at zoom 7. Renders at zoom 4, 8 and 13–14 are in `data/water/renders/` (not committed), in placeholder blues and teals; the map colours are chosen in app task 04.
+
+The expected global cost is in [`cookbook/README.md`](../cookbook/README.md#dams-2026-10-v1-and-water-works-2026-10-v1).
