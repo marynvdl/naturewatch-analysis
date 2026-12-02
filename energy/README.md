@@ -290,3 +290,5 @@ The merge was submitted at 17:15 UTC as `energy-2026-10-merge-202611301715`, one
 Cost: about $0.17 for the shards, $0.03 for the sites job, under $0.01 for the merge and for the pilots and failed first runs together, and about $0.01 of disk: about $0.22 in all, against $0.25–0.50 estimated after the pilots and $0.30–0.80 in task 01. The two archives hold 1.08 GB, about $0.02 a month.
 
 **Check the published archives.** `python energy/preview.py --remote` serves the page on `http://localhost:8766/preview.html` reading the published archives, with a North Sea window beside the sample windows.
+
+The user looked at the Karoo, Gironde and the North Sea through it on 2 December 2026. The pilot archive and the job summary in the scratch prefix were deleted after that; the shards were already gone.
