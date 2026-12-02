@@ -249,22 +249,34 @@ def settings(recipe: dict, top: int | None = None) -> dict:
     }
 
 
+def archive_name(recipe: dict) -> str:
+    """roads from .../roads.pmtiles, power-lines from .../power-lines.pmtiles."""
+    path = recipe["tiles"].get("path")
+    return Path(path).stem if path else "roads"
+
+
 def archive_metadata(recipe: dict, config: dict) -> dict:
-    return {
-        "name": "roads",
+    """The roads metadata names the levels and surfaces. A one-band sprout, such as power lines, names its band's values."""
+    bands = recipe["sprout"]["bands"]
+    roads = "level" in bands
+    metadata = {
+        "name": archive_name(recipe),
         "format": "png",
         "type": "overlay",
         "version": recipe["id"],
         "release": recipe["source"]["release"],
         "attribution": recipe["source"]["attribution"],
         "licence": recipe["source"]["licence"],
-        "description": __doc__.split("\n\n")[1],
+        "description": __doc__.split("\n\n")[1] if roads else recipe["title"],
         "tile_size": config["tile_size"],
         "share_steps": config["share_steps"],
         "share_full": config["share_full"],
-        "levels": recipe["sprout"]["bands"]["level"],
-        "surfaces": recipe["sprout"]["bands"]["surface"],
     }
+    if roads:
+        metadata.update(levels=bands["level"], surfaces=bands["surface"])
+    else:
+        metadata.update(bands)
+    return metadata
 
 
 def coders(config: dict):
@@ -276,7 +288,7 @@ def shard_layer(recipe: dict, top: int | None = None) -> shards.ShardLayer:
     """Roads for tiles/shards.py: the root tile is kept as its share alone."""
     config = settings(recipe, top)
     return shards.ShardLayer(
-        name="roads",
+        name=archive_name(recipe),
         config=config,
         open_render=layer,
         reduce=reduce,
@@ -327,6 +339,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, help="default tiles.share_steps")
     parser.add_argument("--full", type=float, help="share drawn with the darkest shade, default tiles.share_full")
     parser.add_argument("--sprout", type=Path, help="default data/roads/sprout/<name>.tif")
+    parser.add_argument("--scratch", help="shard, merge: the scratch prefix, default the roads one for the recipe")
     args = parser.parse_args()
     recipe = seedmod.load_recipe(args.recipe)
     if args.command == "local":
@@ -336,11 +349,12 @@ def main() -> None:
         if os.environ.get(BATCH_ENV) != "1":
             raise SystemExit("shard and merge run as Batch tasks. From this computer: python roads/batch.py submit tiles")
         plan = json.loads(args.plan.read_text())
+        scratch = args.scratch or tiles_scratch(recipe)
         if args.command == "shard":
             shard = plan["shards"][int(os.environ.get("BATCH_TASK_INDEX", "0"))]
-            run_shard(recipe, shard, args.work, tiles_scratch(recipe), recipe["sprout"]["path"].rstrip("/") + "/blocks/")
+            run_shard(recipe, shard, args.work, scratch, recipe["sprout"]["path"].rstrip("/") + "/blocks/")
         else:
-            run_merge(recipe, plan["shards"], args.work, tiles_scratch(recipe), recipe["tiles"]["path"], verify_samples=args.verify_samples)
+            run_merge(recipe, plan["shards"], args.work, scratch, recipe["tiles"]["path"], verify_samples=args.verify_samples)
         return
     spec = recipe["tiles"]
     args.top_zoom = args.top_zoom or spec["max_zoom"]

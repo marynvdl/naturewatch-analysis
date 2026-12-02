@@ -43,6 +43,7 @@ MIN_SUBSTATION_M2 = _sites["min_substation_m2"]  # smaller substations are distr
 SITE_VALUES = {name: int(value) for value, name in _sites_recipe["sprout"]["bands"]["source"].items() if int(value) > 0}
 CARD = dict(_sites["card"])
 OUTLINE_ONLY = set(_sites.get("outline_only", []))  # plant polygons of these groups are not burned
+SITE_CLASSES = list(_sites["classes"])  # plant, generator, substation
 
 
 def volts(text: str | None) -> int | None:

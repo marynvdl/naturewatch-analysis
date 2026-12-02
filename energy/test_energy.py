@@ -166,17 +166,22 @@ def test_the_burn_marks_line_cells_and_site_cells(con, tmp_path):
     assert int((sites > 0).sum()) == 10
 
 
-def test_site_properties_carry_the_group_area_and_count():
+def test_site_properties_carry_the_group_heat_weight():
     props = tiles.properties({"class": "plant", "site_group": "solar", "area_m2": 6449202.4, "name": "Mulilo", "operator": None})
-    assert props == {"class": "plant", "group": "solar", "area_m2": 6449202, "name": "Mulilo", "area_solar": 6449202, "n_solar": 1}
+    assert props == {"class": "plant", "group": "solar", "area_m2": 6449202, "name": "Mulilo", "w_solar": 3}
 
 
-def test_tippecanoe_clusters_and_sums_every_group(tmp_path):
+def test_the_heat_weight_has_a_floor_and_a_cap():
+    assert tiles.heat_weight(0) == tiles.heat_weight(10_000) == 0.4
+    assert tiles.heat_weight(62_500) == 1
+    assert tiles.heat_weight(560_000) == 2.9933 and tiles.heat_weight(600_000) == 3
+
+
+def test_tippecanoe_keeps_every_point_and_sums_every_group(tmp_path):
     args = tiles.tippecanoe_args(tmp_path / "in.geojsons", tmp_path / "out.pmtiles")
-    assert "--cluster-densest-as-needed" in args
-    assert "--accumulate-attribute=area_m2:sum" in args
+    assert "-r1" in args and "--cluster-densest-as-needed" in args and "--cluster-distance=2" in args
     for g in rules.SITE_VALUES:
-        assert f"--accumulate-attribute=area_{g}:sum" in args and f"--accumulate-attribute=n_{g}:sum" in args
+        assert f"--accumulate-attribute=w_{g}:sum" in args
     assert args[args.index("-Z") + 1] == "2" and args[args.index("-z") + 1] == "14"
     assert tiles.SITE_POINT_MAX_ZOOM == 9 and (tiles.TOP_ZOOM, tiles.SHARE_FULL) == (11, 0.1)
 
@@ -285,3 +290,62 @@ def test_the_burn_query_leaves_out_a_wind_farm_outline_but_keeps_its_turbines(co
     assert sprout.burn_file(con, sprout.sites_query("s", burn=True), "value", fgb, point_as_cell=True) == 1
     cells = sprout.burn(fgb, (x0, y0 - 10 * p, x0 + 10 * p, y0), all_touched=False)
     assert int((cells > 0).sum()) == 1 and cells[2, 2] == rules.SITE_VALUES["wind"]
+
+
+def test_a_wind_farm_outline_keeps_its_card_area_but_adds_no_heat():
+    props = tiles.properties({"class": "plant", "site_group": "wind", "area_m2": 52_000_000.0, "name": "Hornsea"})
+    assert props["area_m2"] == 52_000_000 and props["w_wind"] == 0.4
+    turbine = tiles.properties({"class": "generator", "site_group": "wind", "area_m2": 0.0})
+    assert turbine["w_wind"] == 0.4
+    solar = tiles.properties({"class": "plant", "site_group": "solar", "area_m2": 1_000_000.0})
+    assert solar["w_solar"] == 3
+
+
+def test_the_sites_archive_names_itself_and_its_attribution(tmp_path):
+    args = tiles.tippecanoe_args(tmp_path / "in.geojsons", tmp_path / "out.pmtiles")
+    assert args[args.index("-n") + 1] == "power-sites"
+    assert "OpenStreetMap" in args[args.index("-A") + 1]
+
+
+def test_the_tile_and_sites_plans(monkeypatch):
+    batch = load("batch")
+    empty = {"bytes": 0, "features": 0, "marked_cells": 0, "by_value": {}}
+    records = {b: {"block": b, "layers": {"power-lines": dict(empty), "power-sites": dict(empty)}} for b in batch.blocks.all_blocks()}
+    records["40N_000E"]["layers"]["power-lines"]["bytes"] = 5
+    monkeypatch.setattr(batch, "sprout_records", lambda: records)
+    plan = batch.tile_plan("tiles", None)
+    assert plan["shards"] and all(s["sources"] == ["40N_000E"] for s in plan["shards"])
+    assert "5-16-11" in {s["id"] for s in plan["shards"]}
+    seeds = {"40N_000E": {"power_classes": {"plant": 3, "power_pole": 9}}, "30S_020E": {"power_classes": {"power_tower": 4}}}
+    monkeypatch.setattr(batch, "seed_records", lambda: seeds)
+    assert batch.sites_plan(None)["blocks"] == ["40N_000E"]
+    with pytest.raises(SystemExit):
+        batch.sites_plan("30S_020E")
+    assert batch.sites_dest(batch.sites_plan("40N_000E")).endswith("/tiles/pilot/power-sites-40N_000E.pmtiles")
+    assert batch.sites_dest(batch.sites_plan(None)) == rules.SITES["tiles"]["path"]
+
+
+def test_the_sites_job_runs_on_the_tippecanoe_image():
+    batch = load("batch")
+    spec = batch.batch_job("gs://b/p/", "sites", 1, "duckdb.whl", False, "x.plan.json")
+    container = spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]
+    assert container["imageUri"] == batch.SITES_IMAGE and "run-sites --plan /tmp/in/x.plan.json" in container["commands"][1]
+    tiles_spec = batch.batch_job("gs://b/p/", "merge", 1, "pmtiles.whl", False, "m.plan.json")
+    assert "roads/tiles.py merge" in tiles_spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["commands"][1]
+    assert "--scratch gs://nature-watch-bucket/scratch/energy/" in tiles_spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["commands"][1]
+
+
+def test_low_zoom_points_carry_only_the_group_and_weight(con, tmp_path):
+    path = tmp_path / "sites.parquet"
+    cols = ", ".join(f"NULL::VARCHAR AS {k}" for k in rules.CARD if k != "name")
+    con.execute(f"""COPY (
+        SELECT 'generator' AS class, 'wind' AS site_group, 0.0 AS area_m2, 'T1' AS name, {cols}, ST_Point(1, 45) AS geometry
+        UNION ALL
+        SELECT 'plant', 'solar', 1000000.0, 'Park', {cols}, ST_GeomFromText('POLYGON((2 45, 2.01 45, 2.01 45.01, 2 45.01, 2 45))')
+    ) TO '{path}' (FORMAT parquet)""")
+    features = list(tiles.site_features_from(path, con))
+    low = [f for f in features if f["tippecanoe"]["maxzoom"] == tiles.SITE_POINT_MAX_ZOOM]
+    high = [f for f in features if f["tippecanoe"]["minzoom"] == tiles.SITE_POINT_MAX_ZOOM + 1]
+    assert [f["properties"] for f in low] == [{"group": "wind", "w_wind": 0.4}, {"group": "solar", "w_solar": 3}]
+    assert all(f["geometry"]["type"] == "Point" for f in low)
+    assert [f["properties"]["name"] for f in high] == ["T1", "Park"] and high[1]["geometry"]["type"] == "Polygon"

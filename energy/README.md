@@ -63,7 +63,7 @@ A polygon marks the cells whose centre it holds, a point the cell it falls in. T
 
 **Feature card.** Each site keeps `name`, `operator`, `source` (raw `plant:source` or `generator:source`), `method`, `output` (`plant:output:electricity` or `generator:output:electricity`), `voltage`, `start_date` and `osm_id`, with `class`, `group` and `area_m2`.
 
-**Tiles.** Power lines use the roads encoding (`roads/tiles.py`, which reads a one-band sprout as level with no surface): 512 px palette PNG, top zoom 11, below it 8 shades in √(share / 0.1), at zoom 11 red = class × 4. Power sites are one Tippecanoe layer `sites`, zooms 2–14. To zoom 9 each site is a point inside it, for a heatmap drawn in the client. From zoom 10 it is its own shape. Crowded points merge (`--cluster-densest-as-needed`, 12 px), keeping `point_count` and summing `area_m2` and, per group g, `area_<g>` and `n_<g>`. No site's weight is lost zoomed out, and the client can draw the heat of one group.
+**Tiles.** Power lines use the roads encoding (`roads/tiles.py`, which reads a one-band sprout as level with no surface): 512 px palette PNG, top zoom 11, below it 8 shades in √(share / 0.1), at zoom 11 red = class × 4. Power sites are one Tippecanoe layer `sites`, zooms 2–14. To zoom 9 each site is a point inside it, carrying only `group` and its weight `w_<g>`: min(3, √max(area, 1 ha) / 250 m). The client draws it as a dot. From zoom 10 it is its own shape with the card. Since task 03, every point is kept at every zoom (`-r1`), and only points within 2 px of a 256 px tile (4 screen px) merge, keeping `point_count` and summing `w_<g>`. Task 01 used a heatmap of 12 px merged points; see the task 03 runs.
 
 ## Task 01 sample (27 November 2026)
 
@@ -219,3 +219,76 @@ Each block COG keeps about 1.9 MB of empty 512-pixel tiles, so the sprouts are a
 | Standard disk, 100 GB a sprout machine | about 800 GB-hours | about $0.05 |
 
 About $0.50 in all, inside the approved $0.30–0.65 for the seed and one sprout run plus $0.20–0.45 for the rerun. Reading Overture and the seed inside the region cost nothing; the window check copied about 50 MB out. Storage is about $0.27 a month for the seed and $0.03 for the sprouts at $0.023 per GB.
+
+## Task 03 runs (28 November 2026)
+
+`energy/batch.py` gained `submit tiles`, `submit merge` and `submit sites`. The power-lines archive is the roads shard and merge flow, `roads/tiles.py` on the `power-lines` recipe, with its shards under the energy scratch prefix (`--scratch`). The power-sites archive is one task on the places image `places-tippecanoe:2.79.0`: it copies each seed block with a plant, generator or substation row, writes its kept sites with `sites_query` (wind outlines included), writes the GeoJSON features, runs Tippecanoe, checks the zooms and publishes with the cache header. A wind farm outline weighs only the 1 ha floor in `w_wind`, as the user chose on 28 November 2026, so its turbines carry the heat.
+
+**Heat weight.** The first sites pilot was drawn with the task 01 client weight, min(3, √summed area / 250), on merged points. A merged point of many sites was capped at 3, so the heat drained and spots vanished on zoom-out, though every site was in the tiles (32,904 sites and 363 km² at each zoom from 2 to 9). The user chose on 28 November 2026 to store each site's weight as `w_<g>` and sum it in merged points instead of `area_<g>` and `n_<g>`. The sites pilot was rebuilt with it at 15:33 UTC as `energy-2026-10-sites-pilot-40n-000e-202611281533`, to the same scratch path: 46 s of job, peak 1.1 GB, 16,959,577 bytes, the largest tile 26,715 bytes at zoom 5. The summed weight is 12,196 at every zoom from 2 to 9 (wind 4,467, solar 5,233), so none is lost as points merge. The heaviest merged point weighs 78 at zoom 9 and 1,962 at zoom 2.
+
+**Dots instead of the heatmap.** The heatmap still popped on zoom-in: a merged point sits on one of its sites, and when it splits the others appear where nothing was. Local demos on the pilot's sites compared a max-resampled vector grid, and dots with Tippecanoe's thinning off (`-r1`) merging within 1, 2, 3 or 12 px. For the block, the zoom 2 dots were 15 at 12 px with thinning, 312 at 2 px and 29,584 unmerged, the largest zoom 2 tile 1, 13 and 104 KB. Unmerged dots would put several hundred thousand points in a zoom 2–3 tile over Europe for no visible gain. On 30 November 2026 the user chose dots of 2 px radius with no outline, merging within 2 px, as the display for now. The better display is deferred in the Energy parcel. Points to zoom 9 carry only `group` and `w_<g>`; the card is on the shapes from zoom 10. The pilot was rebuilt at 07:33 UTC as `energy-2026-10-sites-pilot-40n-000e-202611300733`, to the same scratch path: 47 s of job, peak 1.1 GB, 65,806 features written, 16,899,808 bytes. The dots number 251 at zoom 2, 2,524 at zoom 4, 10,160 at zoom 6 and 23,185 at zoom 9, and hold all 32,904 sites and the same summed weight at every zoom. The largest tiles are 13 KB at zoom 2, 55 KB at zoom 5 and 31 KB at zoom 6; zoom 2–5 tiles over Europe will hold many blocks, so the full run's largest tiles are to be checked against Tippecanoe's 500 KB limit.
+
+**Pilots.** Submitted at 11:58 UTC:
+
+- `energy-2026-10-tiles-pilot-5-15-11-202611281157`: the power-lines shard `5-15-11` (11.25°W–0°, 40.98–48.92°N, holding most of the Gironde window), one spot `e2-standard-2`. It writes to `gs://nature-watch-bucket/scratch/energy/seed-infrastructure-overture-2026-10-21/tiles/shards/`, where the full run would.
+- `energy-2026-10-sites-pilot-40n-000e-202611281158`: the power-sites archive of block `40N_000E`, one spot `e2-standard-8`. It writes `.../tiles/pilot/power-sites-40N_000E.pmtiles`.
+
+```bash
+gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Pilot results.**
+
+- Power-lines shard `5-15-11`: 154 s of job, 147 s for the shard, peak 0.42 GB. 2,148 tiles (1,564 at zoom 11), 10,938,912 bytes, about 5.1 KB a tile. Of the tiles wholly inside both the Gironde window and the shard, all 132 match the task 01 window archive byte for byte. The task 02 edge-tie segment is east of 0°, in the next shard.
+- Power-sites `40N_000E`: 44 s of job, 23 s reading and writing the sites, 11 s of Tippecanoe, peak 1.1 GB. 32,903 sites, 52,181 features written, 16,893,275 bytes, zooms 2–14, the largest tile 28,946 bytes at zoom 5. In the Gironde window east of 0° (the part in this block), zooms 14 and 12 hold the same 185 and 156 features as the task 01 window archive, with the same attributes. At zoom 10, one substation is merged with a neighbour in the pilot (`point_count` 2, the areas summed) and not in the window archive: Tippecanoe merges by the density of the whole tile, and the pilot's tile holds sites outside the window. The block has 94 wind plant outlines (3.16 km²) and 11,074 turbines.
+
+**Revised cost, from the pilots.** For approval before the full jobs. Spot prices about $0.035 an hour for `e2-standard-2`, $0.07 for `e2-standard-4` and $0.14 for `e2-standard-8`.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Power-lines shards | 470 more shards over 266 blocks with lines. The pilot drew 2,148 tiles in 147 s (68 ms a tile) from one of the densest blocks; 60,000–140,000 tiles in all, plus 20–40 s of start-up and copies a shard | spot `e2-standard-2`, 30 GB `pd-standard`, 12 at a time, 4–8 task-hours, about 30–60 minutes of wall time | about $0.15–0.30, plus about $0.02 of disk | 0.3–0.7 GB of shards in scratch until the merge deletes them | |
+| Power-lines merge | upper zooms, the merge, 16 sample subtrees rebuilt from the VRT, upload, cache header, Range check | one spot `e2-standard-4`, 15–30 minutes | about $0.02–0.04 | 0.3–0.7 GB | about $0.01–0.02 |
+| Power-sites | about 300 seed blocks with site rows (11.6 GB fetched inside the region), about 0.9 million sites, then one Tippecanoe run | one spot `e2-standard-8`, 100 GB `pd-standard`, 30–60 minutes | about $0.07–0.14 | 0.4–0.8 GB (510 bytes a site in the pilot) | about $0.01–0.02 |
+
+About $0.25–0.50 in all, against $0.30–0.80 in the task 01 estimate. Both pilots used about 4 machine-minutes, under $0.01. The full shard job skips `5-15-11`, done by the pilot.
+
+**Full runs.** Approved by the user on 30 November 2026. Submitted at 13:23 UTC from commit 673aa0c:
+
+- `energy-2026-10-tiles-202611301323`: the power-lines shards, 471 tasks, one per zoom 5 tile with lines, on spot `e2-standard-2`, 12 at a time. A shard with a record is skipped, so `5-15-11` from the pilot is not redone. It writes to `gs://nature-watch-bucket/scratch/energy/seed-infrastructure-overture-2026-10-21/tiles/shards/`.
+- `energy-2026-10-sites-202611301324`: the power-sites archive, 317 seed blocks with site rows, one task on spot `e2-standard-8` with the places Tippecanoe image. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-sites.pmtiles` and its record under `.../tiles/`.
+
+The merge (`python energy/batch.py submit merge --approved`) goes in once every shard has a record. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-lines.pmtiles`.
+
+```bash
+gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=<job> --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+Both first submissions failed:
+
+- The shard job finished 470 of 471 shards in 51 minutes. Shard `5-22-3` (task 450) built its tiles, but the upload of its record failed with a storage error (`DoSinglePartPUT ... failed`). Batch retries only preemptions, so it stopped.
+- The sites job failed in 15 s on its first block, `70N_180W`. That block keeps no sites, and DuckDB 2.0 writes an empty COPY's geometry as BLOB, which `ST_AsGeoJSON` cannot read. `run_sites` now skips a block with no kept sites (fc14bd7).
+
+Resubmitted at 14:44 UTC:
+
+- `energy-2026-10-tiles-202611301444`: the same 471 tasks; the 470 shards with records exit at once.
+- `energy-2026-10-sites-202611301445`: the power-sites archive, as above.
+
+Both succeeded. The shard job took 20 minutes, redoing `5-22-3`, so all 471 shards have records. The sites job took 13.5 minutes: 317 blocks, 2,180,922 features written, 457 s reading and writing sites, 327 s of Tippecanoe, peak 1.3 GB. It published `power-sites.pmtiles`, 457,136,683 bytes, with `Cache-Control: public, max-age=31536000, immutable`. The largest tiles are 154 KB at zoom 2, 161 KB at zoom 4, 90 KB at zoom 5 and 14 KB at zoom 9, under Tippecanoe's 500 KB limit, so no tile merged more than the 2 px.
+
+The merge was submitted at 17:15 UTC as `energy-2026-10-merge-202611301715`, one spot `e2-standard-4`. It writes `gs://nature-watch-tiles/energy/2026-10/v1/power-lines.pmtiles`.
+
+**Run record.** The merge succeeded in 4.8 minutes (290 s; 66 s fetching shards, 15 s building, peak 0.96 GB) and deleted the shards. It rebuilt 16 sample subtrees from zoom 8 out of the power-lines VRT and compared 751 tiles, all equal. Both archives answer a Range request with 206 and `Access-Control-Allow-Origin` for `http://localhost:5173`, carry `Cache-Control: public, max-age=31536000, immutable`, and name the release and attribution in their metadata.
+
+| Archive | Tiles or features | Bytes | Largest tile by zoom | Task-hours | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| `power-lines.pmtiles` | 303,145 tiles (280 at zoom 5, 23,198 at 9, 199,030 at 11) from 280 shards with lines | 625,487,469 | as the shards: 5.1 KB a tile on average | 4.7 on `e2-standard-2` for the shards, 0.08 on `e2-standard-4` for the merge | 0.46 GB a shard, 0.96 GB the merge |
+| `power-sites.pmtiles` | 2,180,922 features from 317 blocks; 1,337,618 tiles, zooms 2–14 | 457,136,683 | 154 KB at 2, 161 KB at 4, 90 KB at 5, 14 KB at 9, 24 KB at 10, 16 KB at 14 | 0.23 on `e2-standard-8` | 1.3 GB |
+
+Cost: about $0.17 for the shards, $0.03 for the sites job, under $0.01 for the merge and for the pilots and failed first runs together, and about $0.01 of disk: about $0.22 in all, against $0.25–0.50 estimated after the pilots and $0.30–0.80 in task 01. The two archives hold 1.08 GB, about $0.02 a month.
+
+**Check the published archives.** `python energy/preview.py --remote` serves the page on `http://localhost:8766/preview.html` reading the published archives, with a North Sea window beside the sample windows.
+
+The user looked at the Karoo, Gironde and the North Sea through it on 2 December 2026. The pilot archive and the job summary in the scratch prefix were deleted after that; the shards were already gone.

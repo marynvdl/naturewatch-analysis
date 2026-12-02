@@ -75,8 +75,15 @@ tiles:
   layer: sites
   min_zoom: 2
   max_zoom: 14
-  # To point_max_zoom each site is a point inside it, for the client's heatmap; from the next zoom, its shape.
-  # Crowded points merge (Tippecanoe --cluster-densest-as-needed, cluster_distance px), keeping point_count and summing
-  # area_m2 and, per group g, area_<g> and n_<g>. The heatmap's colours and weights are set in the client.
+  # To point_max_zoom each site is a point inside it, carrying only `group` and its weight w_<g>, drawn as a dot in the
+  # client; from the next zoom, its shape with the card. Every point is kept at every zoom (Tippecanoe -r1, no thinning).
+  # Only points within cluster_distance px of a 256 px tile (4 screen px at 512) merge, keeping point_count and summing
+  # every w_<g>; they would overlap as dots anyway. Tippecanoe merges more only in a tile over its 500 KB limit.
+  # A site's weight w_<g>, for its group g, is min(cap, sqrt(max(area_m2, floor_m2)) / scale_m): a turbine or a point
+  # site weighs the 1 ha floor, 0.4, a 6 ha site 1, anything from 56 ha 3. It is kept for a heatmap or sized dots later.
+  # A plant of an outline_only group (a wind farm) keeps its area_m2 for the card but weighs only the floor, so its
+  # turbines carry the weight. Approved by the user on 28 November 2026 (w_<g>) and 30 November 2026 (dots, 2 px merge,
+  # after the heatmap popped as merged points split on zoom-in).
   point_max_zoom: 9
-  cluster_distance: 12
+  cluster_distance: 2
+  heat: {floor_m2: 10000, scale_m: 250, cap: 3}

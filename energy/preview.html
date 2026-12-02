@@ -45,6 +45,7 @@
     <label>intensity <input type="range" id="intensity" min="0.2" max="3" step="0.1" value="1" style="width:80px"></label>
     <label>opacity <input type="range" id="hopacity" min="0.2" max="1" step="0.05" value="0.8" style="width:70px"></label>
   </span>
+  <label>To zoom 9 <select id="lowmode"><option value="dots">dots</option><option value="heat">heatmap</option></select></label>
   <label><input type="checkbox" id="lines" checked> Power lines</label>
   <select id="basemap">
     <option value="satellite">Satellite (app)</option>
@@ -94,7 +95,7 @@ const RAMPS = {
   classic: null,
 };
 const rampExpr = name => RAMPS[name] && ['interpolate', ['linear'], ['heatmap-density'], ...RAMPS[name].flat()];
-const NOTE = 'To zoom 9, a heatmap of the site points. Crowded points are merged in the tiles but keep their summed area and count, in total and per group, so the heat can be drawn for one group. Each site counts by √area, a turbine or a point site as 1 ha. Colours, radius, intensity and opacity are paint only.';
+const NOTE = 'To zoom 9, every site is a dot in its group colour; only dots within 4 px merge, taking the colour of the dirtiest group among them. Each point also carries its weight per group (√area, 1 ha floor, cap from 56 ha), for the heatmap option. Colours, radius, intensity and opacity are paint only.';
 
 const P = new URLSearchParams(location.search);
 const heatOf = document.getElementById('heatof');
@@ -120,24 +121,26 @@ const inWindow = () => {
   for (const [name, b] of Object.entries(C.windows)) if (c.lng >= b[0] - 3 && c.lng <= b[2] + 3 && c.lat >= b[1] - 3 && c.lat <= b[3] + 3) return name;
   return current;
 };
-const url = name => `${location.origin}/tiles/${name}`;
+// The published archives with --remote, else the window archives in data/energy/tiles.
+const SOURCES = C.remote ? ['all'] : Object.keys(C.windows);
+const archive = (kind, w) => C.remote ? `${C.remote}/${kind}.pmtiles` : `${location.origin}/tiles/${kind}-${w}.pmtiles`;
 const IDS = [];
 
 function add(id, spec) { map.addLayer({ id, ...spec }); IDS.push(id); }
 function clear() {
   while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
-  for (const s of ['lines', 'sites']) for (const w of Object.keys(C.windows)) if (map.getSource(`${s}-${w}`)) map.removeSource(`${s}-${w}`);
+  for (const s of ['lines', 'sites']) for (const w of SOURCES) if (map.getSource(`${s}-${w}`)) map.removeSource(`${s}-${w}`);
 }
 
 function draw() {
   clear();
-  for (const w of Object.keys(C.windows)) {
+  for (const w of SOURCES) {
     if (linesBox.checked) {
-      map.addSource(`lines-${w}`, { type: 'raster', url: url(`power-lines-${w}.pmtiles`), tileSize: 512, maxzoom: TOP });
+      map.addSource(`lines-${w}`, { type: 'raster', url: archive('power-lines', w), tileSize: 512, maxzoom: TOP });
       add(`lines-share-${w}`, { type: 'raster', source: `lines-${w}`, maxzoom: TOP, paint: sharePaint(LINE_SHARE) });
       add(`lines-volt-${w}`, { type: 'raster', source: `lines-${w}`, minzoom: TOP, paint: classPaint(Object.entries(VOLTS).map(([k, [, c]]) => [Number(k), c])) });
     }
-    map.addSource(`sites-${w}`, { type: 'vector', url: url(`power-sites-${w}.pmtiles`) });
+    map.addSource(`sites-${w}`, { type: 'vector', url: archive('power-sites', w) });
     const src = { source: `sites-${w}`, 'source-layer': 'sites' };
     add(`sites-fill-${w}`, { ...src, type: 'fill', minzoom: POINT_MAX + 1, filter: ['!=', ['geometry-type'], 'Point'],
       paint: { 'fill-color': groupColour, 'fill-opacity': 0.45, 'fill-outline-color': groupColour } });
@@ -146,20 +149,32 @@ function draw() {
     add(`sites-hi-${w}`, { ...src, type: 'circle', minzoom: POINT_MAX + 1, filter: ['==', ['geometry-type'], 'Point'],
       paint: { 'circle-color': groupColour, 'circle-radius': 4, 'circle-stroke-color': '#000', 'circle-stroke-width': 1 } });
     const low = { ...src, maxzoom: POINT_MAX + 1, filter: ['==', ['geometry-type'], 'Point'] };
-    add(`sites-heat-${w}`, { ...low, type: 'heatmap', paint: heatPaint() });
+    if (lowMode.value === 'heat') add(`sites-heat-${w}`, { ...low, type: 'heatmap', paint: heatPaint() });
+    else add(`sites-dot-${w}`, { ...low, filter: ['all', low.filter, dotFilter()], type: 'circle',
+      paint: { 'circle-color': dotColour(), 'circle-radius': 2, 'circle-stroke-width': 0, 'circle-opacity': Number(document.getElementById('hopacity').value) } });
   }
   legend();
 }
 
+// Dots: every site to zoom 9; a merged dot takes the colour of the dirtiest chosen group among its sites.
+const ORDER = GROUPS.map(g => g[0]).reverse();
+const chosen = () => heatOf.value === 'all' ? ORDER : heatOf.value.split(',');
+const has = g => ['>', ['coalesce', ['get', `w_${g}`], 0], 0];
+const dotFilter = () => ['any', ...chosen().map(has)];
+const dotColour = () => ['case', ...ORDER.filter(g => chosen().includes(g)).flatMap(g => [has(g), GROUPS.find(x => x[0] === g)[2]]), '#9e9e9e'];
+function restyleDots() {
+  for (const id of IDS.filter(i => i.startsWith('sites-dot'))) {
+    map.setFilter(id, ['all', ['==', ['geometry-type'], 'Point'], dotFilter()]);
+    map.setPaintProperty(id, 'circle-color', dotColour());
+    map.setPaintProperty(id, 'circle-opacity', Number(document.getElementById('hopacity').value));
+  }
+}
 function heatPaint() {
   const radius = Number(document.getElementById('radius').value);
-  // Weight: √ of the summed area in m² of the chosen groups, each site at least 1 ha (a turbine or a point site),
-  // scaled so a 6 ha site is 1 and anything from 56 ha counts 3.
+  // Weight: the sum of the chosen groups' w_<g>, each site's heat weight from the tiles (energy/tiles.py heat_weight).
   const groups = heatOf.value === 'all' ? GROUPS.map(g => g[0]) : heatOf.value.split(',');
-  const sum = key => ['+', 0, ...groups.map(g => ['coalesce', ['get', `${key}_${g}`], 0])];
-  const area = ['max', sum('area'), ['*', 10000, sum('n')]];
   const paint = {
-    'heatmap-weight': ['min', 3, ['/', ['sqrt', area], 250]],
+    'heatmap-weight': ['+', 0, ...groups.map(g => ['coalesce', ['get', `w_${g}`], 0])],
     'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 2, radius / 3, 9, radius],
     'heatmap-intensity': Number(document.getElementById('intensity').value),
     'heatmap-opacity': Number(document.getElementById('hopacity').value),
@@ -195,7 +210,11 @@ map.on('click', e => {
   new mapboxgl.Popup().setLngLat(e.lngLat).setHTML(`<table>${rows}</table>${osm}`).addTo(map);
 });
 map.on('style.load', draw);
-heatOf.onchange = restyleHeat;
+const lowMode = document.getElementById('lowmode');
+lowMode.value = P.get('low') || 'dots';
+lowMode.onchange = draw;
+heatOf.onchange = () => { restyleHeat(); restyleDots(); };
+document.getElementById('hopacity').addEventListener('input', restyleDots);
 for (const id of ['ramp', 'radius', 'intensity', 'hopacity']) document.getElementById(id).oninput = restyleHeat;
 linesBox.onchange = draw;
 basemapSel.onchange = () => { const s = STYLES[basemapSel.value]; map.setStyle(s.style, s.config ? { config: s.config } : undefined); };
