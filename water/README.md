@@ -104,3 +104,111 @@ As the recipes hold them:
 Zoom 14 added a third to the bytes in a first build, with every tile under 2 KB, so the top zoom is 13 and the map overzooms. Every OpenStreetMap dam as a dot from zoom 2 covered the windows at zoom 4 and 8, which is why they start at zoom 7. Renders at zoom 4, 8 and 13–14 are in `data/water/renders/` (not committed), in placeholder blues and teals; the map colours are chosen in app task 04.
 
 The expected global cost is in [`cookbook/README.md`](../cookbook/README.md#dams-2026-10-v1-and-water-works-2026-10-v1).
+
+## Global runs
+
+`water/batch.py` runs the water seed and both sprouts on Batch, on the roads and energy helpers. A sprout block reads the water seed and the Energy infrastructure seed of itself and its eight neighbours, and the whole Global Dam Watch seed. An OpenStreetMap reservoir is tested against every Global Dam Watch reservoir it meets, including those past the block edge.
+
+```
+python water/seed.py gdw-seed --upload                       # Global Dam Watch, laptop, to gs://nature-watch-bucket/seeds/dams/gdw/1.0/
+python water/batch.py submit seed --pilot 10N_100E [--approved]
+python water/batch.py submit sprout --pilot 10N_100E [--approved]
+python water/batch.py submit seed --approved                 # every block
+python water/batch.py submit sprout --approved               # once every seed block has a record
+python water/batch.py collect                                # VRTs and STAC files
+python water/batch.py records seed|sprout [--pilot]
+```
+
+The task 02 block code was checked on the laptop first: burned from the window files, both windows match the task 01 sprouts in every cell and in COG bytes.
+
+## Task 02 runs (3 December 2026)
+
+**Global Dam Watch seed.** Written on the laptop and uploaded at 06:44 UTC: `barriers.parquet` 41,145 rows, 4,353,291 bytes; `reservoirs.parquet` 35,295 rows, 74,107,700 bytes; with `record.json`.
+
+**Seed pilot, `10N_100E`.** Submitted at 06:44 UTC as `water-2026-10-seed-pilot-10n-100e-202612030644`: one spot `e2-standard-4`, 50 GB disk. It writes `gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/10N_100E.parquet` and `.json`, as the full run would.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-pilot-10n-100e-202612030644 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-pilot-10n-100e-202612030644 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+Seed pilot result: 24 s of job, 15.3 s of query, peak 0.85 GB. 45,494 rows kept of the block's 143,768 `base/water` rows (30,008 canal, 10,705 reservoir, 4,543 basin, 238 `water/wastewater`), 24,808,754 bytes, about 545 bytes a row.
+
+**Sprout pilot, `10N_100E`.** Submitted at 06:47 UTC as `water-2026-10-sprout-pilot-10n-100e-202612030647`: one spot `e2-highmem-2`, 100 GB `pd-standard`. Its neighbours have no water seed yet, so it reads only its own water seed block, with all nine Energy seed blocks and Global Dam Watch. It writes to `gs://nature-watch-bucket/scratch/water/pilot/`.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-pilot-10n-100e-202612030647 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-pilot-10n-100e-202612030647 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+Sprout pilot result: 45 s of job, 32.4 s for the block (6.4 s fetching seeds), peak 4.8 GB.
+
+| | `dams` | `water-works` |
+| --- | --- | --- |
+| Features burned | 18,558 | 31,344 |
+| Marked cells | 9,449,644 (9,396,127 reservoir, 53,517 dam) | 2,076,043 (2,064,400 canal, 8,273 pipeline, 2,362 weir, 1,008 wastewater) |
+| COG | 2,850,168 bytes | 3,772,064 bytes |
+| Burn and write | 13.3 s | 12.8 s |
+
+**Check against task 01.** The Laos window lies wholly in `10N_100E`. Its seed rows are the task 01 rows exactly: the same 1,799 Overture ids (1,699 reservoir, 8 basin, 92 canal). Built from the seed blocks, its features are the task 01 features, with 3 more reservoirs just south of the window that the one-cell margin reads. Of the 64 million cells, `water-works` differs from task 01 in 2 canal cells and `dams` in 261 reservoir cells: 153 marked only in the pilot and 108 only in task 01, none on the window edge. Each of these cell centres lies on a reservoir edge (within 7 × 10⁻¹⁵°), since OpenStreetMap's 7-decimal coordinates fall on the cell-centre lines. GDAL settles such a tie by floating-point rounding that depends on where the burn's row chunk starts: burned on the window grid, the pilot's own features give the task 01 cells exactly. That is 0.03% of the window's reservoir cells. The rules are unchanged.
+
+**Revised cost, from the pilots.** For approval before the full jobs. Spot prices about $0.07 an hour for `e2-standard-4` and $0.045 for `e2-highmem-2`. `base/water` has rows in 335 blocks, the densest (`40N_000E`) 3.1 million of them, 22 times the pilot's.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Water seed | 648 blocks in 20 tasks; the pilot read 13 of the 4,480 row groups in 15 s, so about 1.5 hours of query, plus about 1 s for each empty block and start-up | spot `e2-standard-4`, 1.5–3 task-hours, about 10–20 minutes of wall time | about $0.10–0.21 | 3.5–12 GB (545 bytes a row; 10–34% of 66.8 million rows kept) | about $0.08–0.28 |
+| Sprouts | 648 blocks in 20 tasks; about 543 have water in or beside them, at 30–80 s each for both layers; the rest write only a record | spot `e2-highmem-2`, 5–9 task-hours, about 30–60 minutes of wall time | about $0.23–0.41, plus about $0.03 of standard disk | 1.3–3.6 GB (each block COG carries about 1.9 MB of empty tiles) | about $0.03–0.08 |
+
+One-off compute about $0.36–0.65, against $0.35–0.70 in the task 01 estimate. The two pilots used about 1.5 machine-minutes, under $0.01. The Global Dam Watch seed adds 78 MB, under $0.01 a month. The pilot COGs in the scratch prefix are deleted after the full run, and the full seed job skips `10N_100E`, done by the pilot.
+
+**Seed, all blocks.** Approved by the user on 3 December 2026 with the revised cost above. Submitted at 06:55 UTC as `water-2026-10-seed-202612030655`: 20 tasks, 648 blocks (1–172 a task), spot `e2-standard-4`, 50 GB disk, up to 3 retries a task. `10N_100E` is skipped, done by the pilot.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+Seed result: the job ran 9 min 45 s on 20 spot machines, 06:56–07:06 UTC, every task succeeding first time. 648 records, 295 blocks with rows. 2,102,557 rows in 1,078,986,275 bytes, 2,869 s of query in all, peak 3.3 GB. By class: 874,133 canal, 734,216 reservoir, 362,035 basin, 127,159 `water/wastewater`, 5,014 `wastewater/sewage`. That is 3.1% of the `base/water` rows, against the 10–34% assumed, so the seed is a tenth of the estimate's bytes.
+
+**Sprouts, all blocks.** Submitted at 07:10 UTC as `water-2026-10-sprout-202612030710`, after every seed block had a record: 20 tasks, 648 blocks (26–76 a task), spot `e2-highmem-2`, 100 GB `pd-standard`, up to 3 retries a task.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+`python water/batch.py collect` writes the VRTs and STAC files once every block has a record.
+
+Sprout result: the job ran 22 min, 07:13–07:35 UTC, every task succeeding first time; the 32-CPU quota ran 7 machines at once. 648 records. Block time 7,962 s in all (877 s of seed fetches), the longest blocks 70 s (`40N_000E` and `40N_010W`), peak 5.0 GB.
+
+| | `dams` | `water-works` |
+| --- | --- | --- |
+| Blocks with a COG | 287 | 278 |
+| Features burned | 1,425,880 | 1,233,356 |
+| Marked cells | 1,041,026,286 (1,037,842,486 reservoir, 3,183,800 dam) | 58,248,581 (53,320,748 canal, 3,300,999 pipeline, 1,203,675 wastewater, 423,159 weir) |
+| Bytes | 569,012,249 (largest block `30N_090W`, 3,617,550) | 558,871,598 (largest `30N_110E`, 4,554,213) |
+| Burn and write | 3,568 s | 3,504 s |
+
+`python water/batch.py collect` wrote `dams-2026-10.vrt` and `water-works-2026-10.vrt`, with no nodata, and the STAC files `collection.json` and `<sprout id>.json` beside them. The dams STAC names both sources, licence `CC-BY-4.0 AND ODbL-1.0`. The pilot's scratch objects are deleted.
+
+**Check against task 01.** Cut from the two VRTs:
+
+| | Orange | Laos |
+| --- | --- | --- |
+| Seed rows (Overture ids) | 809, the same as task 01 | 1,799, the same as task 01 |
+| `dams` cells | equal in every cell | 261 reservoir cells differ, the pilot's edge ties |
+| `water-works` cells | equal in every cell | 2 canal cells differ, the same ties |
+
+The Laos differences are the cell centres on a reservoir or canal edge explained under the sprout pilot. They are not on the window edge.
+
+**Run record and cost.**
+
+| Step | Task-hours (running, plus about 1.5 minutes of start-up a task) | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- |
+| Global Dam Watch seed | laptop | none | 78,461,185 bytes | under $0.01 |
+| Water seed and pilot | 0.86 + 0.5 on spot `e2-standard-4` | about $0.10 | 1,079,138,531 bytes | about $0.02 |
+| Sprouts and pilot | 2.28 + 0.5 on spot `e2-highmem-2`, 100 GB `pd-standard` | about $0.13, plus under $0.01 of disk | 1,128,657,134 bytes | about $0.03 |
+
+About $0.23 of compute in all, against $0.36–0.65 in the revised estimate and $0.35–0.70 in task 01's: the seed kept 3% of `base/water`, not 10–34%. Storage about $0.05 a month.

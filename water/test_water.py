@@ -177,3 +177,111 @@ def test_the_recipes_load_from_a_json_copy(tmp_path):
     copy = tmp_path / "dams-2026-10-v1.json"
     copy.write_text(json.dumps({"id": "x"}))
     assert rules.load_recipe(tmp_path / "dams-2026-10-v1.yaml") == {"id": "x"}
+
+
+# ---- task 02: the global seed and the Batch block plan ----------------------------------
+
+
+def test_the_seed_block_keeps_reservoirs_canals_and_wastewater_by_bbox_centre(con, tmp_path):
+    seed = load("seed")
+    con.execute("""
+        CREATE TABLE overture AS SELECT * FROM (VALUES
+            ('a', 'reservoir', 'reservoir', 'Lake', 5.0, 5.0),
+            ('b', 'reservoir', 'basin', NULL, 5.0, 5.0),
+            ('c', 'canal', 'canal', NULL, 5.0, 5.0),
+            ('d', 'canal', 'ditch', NULL, 5.0, 5.0),
+            ('e', 'wastewater', 'wastewater', NULL, 5.0, 5.0),
+            ('f', 'water', 'wastewater', NULL, 5.0, 5.0),
+            ('g', 'river', 'river', NULL, 5.0, 5.0),
+            ('h', 'reservoir', 'reservoir', NULL, 10.5, 5.0),
+            ('i', 'reservoir', 'reservoir', NULL, 9.9, 5.0)
+        ) t(id, subtype, class, primary_name, x, y)
+    """)
+    source = """(SELECT id, subtype, class, {'primary': primary_name} AS names,
+                 [{'dataset': 'OpenStreetMap', 'record_id': 'w' || id || '@3'}] AS sources, MAP {'a': 'b'} AS source_tags,
+                 {'xmin': x - 0.2, 'ymin': y - 0.2, 'xmax': x + 0.2, 'ymax': y + 0.2} AS bbox, ST_Point(x, y) AS geometry
+                 FROM overture)"""
+    record = seed.write_block(con, source, (0, 0, 10, 10), tmp_path / "0N_000E.parquet")
+    assert record["by_class"] == {"canal/canal": 1, "reservoir/basin": 1, "reservoir/reservoir": 2,
+                                  "wastewater/wastewater": 1, "water/wastewater": 1}
+    assert con.execute(f"SELECT osm_id FROM read_parquet('{tmp_path}/0N_000E.parquet') WHERE id = 'a'").fetchone() == ("wa",)
+    assert seed.write_block(con, f"(SELECT * FROM {source} WHERE false)", (0, 0, 10, 10), tmp_path / "empty.parquet")["rows"] == 0
+    assert not (tmp_path / "empty.parquet").exists()
+
+
+def write_parquet(con, sql: str, dest: Path) -> str:
+    con.execute(f"COPY ({sql}) TO '{dest}' (FORMAT parquet)")
+    return str(dest)
+
+
+def test_an_osm_reservoir_stored_in_the_block_is_matched_against_a_gdw_reservoir_beyond_it(con, tmp_path):
+    """The OpenStreetMap reservoir spans the block edge at 10°E. The Global Dam Watch reservoir it meets lies wholly
+    east of the edge, outside the block's padded bbox, and must still drop it."""
+    bbox = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)} AS bbox"
+    water = write_parquet(con, f"""
+        SELECT *, {bbox} FROM (SELECT 'r1' AS id, 'reservoir' AS subtype, 'reservoir' AS class, NULL::VARCHAR AS name,
+            'w1' AS osm_id, MAP {{'a': 'b'}} AS source_tags,
+            ST_GeomFromText('POLYGON((9.8 5, 10.3 5, 10.3 5.2, 9.8 5.2, 9.8 5))') AS geometry)""", tmp_path / "water.parquet")
+    gdw_cols = ("1 AS GDW_ID, 'X' AS DAM_NAME, '' AS RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM, -99 AS DAM_HGT_M, "
+                "-99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE")
+    reservoirs = write_parquet(con, f"""
+        SELECT *, {bbox} FROM (SELECT {gdw_cols},
+            ST_GeomFromText('POLYGON((10.2 5.05, 10.25 5.05, 10.25 5.1, 10.2 5.1, 10.2 5.05))') AS geometry)""",
+        tmp_path / "reservoirs.parquet")
+    barriers = write_parquet(con, f"SELECT *, {bbox} FROM (SELECT {gdw_cols}, ST_Point(10.22, 5.05) AS geometry)",
+                             tmp_path / "barriers.parquet")
+    gdw = {"barriers": barriers, "reservoirs": reservoirs}
+    block = (0.0, 0.0, 10.0, 10.0)
+    sources = sprout.block_sources(con, [], [water], gdw, block)
+    kept = con.execute(f"SELECT kind FROM ({sprout.block_query('dams', sources)})").fetchall()
+    assert kept == []  # the GDW reservoir and dam are east of the block; the OSM reservoir meets the reservoir
+    sources["gdw_match"] = sources["gdw_reservoirs"]  # only the block's own reservoirs: the OSM one would wrongly stay
+    assert con.execute(f"SELECT count(*) FROM ({sprout.block_query('dams', sources)})").fetchone()[0] == 1
+
+
+def test_the_block_burn_keeps_the_higher_value_of_areas_and_lines(con, tmp_path):
+    p = sprout.PIXEL
+    x0, y0 = 20.0, -10.0
+    bbox = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)} AS bbox"
+    water = write_parquet(con, f"""
+        SELECT *, {bbox} FROM (SELECT 'r1' AS id, 'reservoir' AS subtype, 'reservoir' AS class, NULL::VARCHAR AS name,
+            'w1' AS osm_id, MAP {{'a': 'b'}} AS source_tags,
+            ST_GeomFromText('POLYGON(({x0} {y0}, {x0 + 4 * p} {y0}, {x0 + 4 * p} {y0 - 4 * p}, {x0} {y0 - 4 * p}, {x0} {y0}))') AS geometry)""",
+        tmp_path / "water.parquet")
+    infra = write_parquet(con, f"""
+        SELECT *, {bbox} FROM (SELECT 'water' AS subtype, 'dam' AS class, NULL::VARCHAR AS name, 'w2' AS osm_id,
+            MAP {{'a': 'b'}} AS source_tags,
+            ST_GeomFromText('LINESTRING({x0 + 0.5 * p} {y0 - 1.5 * p}, {x0 + 3.5 * p} {y0 - 1.5 * p})') AS geometry)""",
+        tmp_path / "infra.parquet")
+    gdw_cols = ("1 AS GDW_ID, 'X' AS DAM_NAME, '' AS RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM, -99 AS DAM_HGT_M, "
+                "-99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE")
+    far = "ST_GeomFromText('POLYGON((100 50, 100.1 50, 100.1 50.1, 100 50.1, 100 50))')"
+    gdw = {"barriers": write_parquet(con, f"SELECT *, {bbox} FROM (SELECT {gdw_cols}, ST_Point(100, 50) AS geometry)", tmp_path / "b.parquet"),
+           "reservoirs": write_parquet(con, f"SELECT *, {bbox} FROM (SELECT {gdw_cols}, {far} AS geometry)", tmp_path / "r.parquet")}
+    bounds = (x0, y0 - 8 * p, x0 + 8 * p, y0)
+    sources = sprout.block_sources(con, [infra], [water], gdw, bounds)
+    written = {}
+    record = sprout.burn_block(con, sources, bounds, tmp_path, lambda layer, local: written.setdefault(layer, local.stat().st_size))
+    assert record["dams"]["by_value"] == {"reservoir": 12, "dam": 4}
+    assert record["water-works"]["features"] == 0 and "water-works" not in written
+
+
+def test_the_water_batch_plan_and_records(monkeypatch):
+    batch = load("batch")
+    assert batch.make_plan("seed", "10N_100E") == {"kind": "seed", "groups": [["10N_100E"]], "pilot": True}
+    plan = batch.make_plan("seed", None)
+    assert len(plan["groups"]) <= batch.TASKS and sum(map(len, plan["groups"])) == 648
+    assert batch.sprout_object("water-works", "10N_100E", "tif").endswith("sprouts/water-works/2026-10/v1/blocks/10N_100E.tif")
+    assert "/scratch/water/pilot/dams/" in batch.record_object("10N_100E", pilot=True)
+    assert batch.rb.seed_object(batch.WATER, "10N_100E", "json").endswith("seeds/water/overture/2026-10-21.0/10N_100E.json")
+    found = [("A", {"rows": 5, "by_subtype": {"power": 5}}), ("B", {"rows": 3, "by_subtype": {"utility": 1}})]
+    assert [n for n, _ in batch.needed(found, infra=True)] == ["B"]
+    assert [n for n, _ in batch.needed([("A", {"rows": 0}), ("B", {"rows": 2})], infra=False)] == ["B"]
+    weights = batch.sprout_weights({"10N_100E": {"rows": 10}}, {"0N_000E": {"by_subtype": {"water": 3}}})
+    assert weights["10N_100E"] == weights["20N_110E"] == 4_000_010 and weights["50N_050W"] == 0
+    stac = batch.stac_recipe("dams")["source"]
+    assert stac["licence"] == "CC-BY-4.0 AND ODbL-1.0" and "Global Dam Watch" in stac["attribution"]
+    assert batch.stac_recipe("water-works") is batch.RECIPES["water-works"]
+    vrt = batch.rb.vrt_text(batch.stac_recipe("dams"), [{"block": "10N_100E", "width": 40000, "height": 40000,
+                                                          "transform": [100, 0.00025, 0, 20, 0, -0.00025], "bytes": 9}], ("kind",))
+    assert "blocks/10N_100E.tif" in vrt and "<Description>kind</Description>" in vrt
