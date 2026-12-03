@@ -220,7 +220,7 @@ About $0.23 of compute in all, against $0.36–0.65 in the revised estimate and 
 ```
 python water/batch.py submit tiles --pilot 10N_100E,30S_030E [--approved]   # to scratch
 python water/batch.py submit tiles --approved                                # gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles
-MAPBOX_ACCESS_TOKEN=pk... python water/preview.py [--remote]                 # http://localhost:8767/preview.html
+MAPBOX_ACCESS_TOKEN=pk... python water/preview.py [--remote]                 # http://localhost:5173/preview.html, the port the token allows
 ```
 
 `water/preview.py` serves every archive in `data/water/tiles/` (or, with `--remote`, the published one) on a Mapbox map in placeholder blues, with buttons for Orange, Laos and Kruger and the card on click.

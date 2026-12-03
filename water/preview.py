@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Look at a Water archive on a Mapbox map, in placeholder blues, with each feature's card on click.
 
-  MAPBOX_ACCESS_TOKEN=... python water/preview.py [--port 8767] [--remote]
-  open http://localhost:8767/preview.html
+  MAPBOX_ACCESS_TOKEN=... python water/preview.py [--port 5173] [--remote]
+  open http://localhost:5173/preview.html
 
 Serves water/preview.html and every data/water/tiles/*.pmtiles with HTTP Range, on 127.0.0.1 only; the page lists them.
 With --remote the page reads the published water.pmtiles (the recipe's tiles.path) instead; open it on localhost, which
@@ -67,7 +67,7 @@ class Handler(cropland.ByteRangeHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--port", type=int, default=5173)  # the port the Mapbox token and the tiles bucket CORS allow
     parser.add_argument("--remote", action="store_true", help="read the published water.pmtiles, not data/water/tiles")
     args = parser.parse_args()
     if args.remote:
