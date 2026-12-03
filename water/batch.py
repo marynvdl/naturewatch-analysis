@@ -11,6 +11,11 @@ sprouts, so each seed block is read once. The Global Dam Watch seed is written o
   python water/batch.py submit sprout --approved                 every block, after every seed block has a record
   python water/batch.py collect                                  both VRTs and STAC files, after every sprout block
   python water/batch.py records seed|sprout [--pilot]            totals from the records written so far
+  python water/batch.py submit tiles --pilot 10N_100E,30S_030E [--approved]   those blocks' archive, to scratch
+  python water/batch.py submit tiles --approved                  water.pmtiles: every block, one Tippecanoe run
+
+The archive is one task on the places Tippecanoe image, as energy's power-sites: each block writes the features stored
+in it, reading its neighbours for the dam match, then Tippecanoe runs once with water/tiles.py's flags.
 
 A sprout block reads the water seed and the Energy infrastructure seed of itself and its eight neighbours, and the
 whole Global Dam Watch seed. A seed pilot writes to the seed path, as the full run would. A sprout pilot writes to the
@@ -47,6 +52,7 @@ import rules  # noqa: E402  water/rules.py
 
 wseed = _load("water_seed", HERE / "seed.py")
 wsprout = _load("water_sprout", HERE / "sprout.py")
+wtiles = _load("water_tiles", HERE / "tiles.py")
 
 TASKS = rb.TASKS
 RECIPES = {"dams": rules.DAMS, "water-works": rules.WORKS}
@@ -63,10 +69,24 @@ CODE_FILES = (
     "roads/batch.py", "roads/blocks.py", "roads/seed.py", "roads/sprout.py", "sprout/cropland.py",
 )
 RECIPE_COPIES = [f"cookbook/recipes/{r['id']}.json" for r in RECIPES.values()]
+TILE_CODE_FILES = (*CODE_FILES, "water/tiles.py", *rb.TILE_CODE_FILES)
+TILES_IMAGE = "europe-west1-docker.pkg.dev/nature-watch-387210/places/places-tippecanoe:2.79.0"  # GDAL 3.11.4, Tippecanoe 2.79.0
+CACHE_CONTROL = "public, max-age=31536000, immutable"  # as tiles/shards.py
 SHAPES = {
     "seed": {**rb.SHAPES["seed"]},
     # Four 40,000 × 40,000 byte bands, two at a time: 3.2 GB, plus DuckDB.
     "sprout": {**rb.SHAPES["sprout"]},
+    # One task: the features of every block, then Tippecanoe, as energy's power-sites.
+    "tiles": {
+        "machine": "e2-standard-8",
+        "cpu_milli": "8000",
+        "memory_mib": "30720",
+        "duckdb_memory": "12GB",
+        "disk_gb": 100,
+        "disk_type": "pd-standard",
+        "max_run_seconds": 6 * 3600,
+        "max_retries": 1,
+    },
 }
 
 
@@ -198,6 +218,124 @@ def wsprout_has_gdw(con, gdw: dict[str, str], bounds) -> bool:
     return any(con.execute(f"SELECT count(*) FROM read_parquet('{gdw[p]}') WHERE {where}").fetchone()[0] for p in GDW_PARTS)
 
 
+# ---- tiles ---------------------------------------------------------------------------
+
+
+def tiles_scratch() -> str:
+    return gcs.gs_join(scratch(), "tiles/")
+
+
+def gdw_home_blocks() -> set[str]:
+    """Blocks that hold the bbox centre of a Global Dam Watch dam or reservoir, from the local GDW seed."""
+    import duckdb
+
+    con = duckdb.connect()
+    out = set()
+    for part in GDW_PARTS:
+        path = DATA / "gdw-seed" / f"{part}.parquet"
+        for x, y in con.execute(
+            f"SELECT DISTINCT floor((bbox.xmin + bbox.xmax) / 20) * 10, floor((bbox.ymin + bbox.ymax) / 20) * 10 FROM read_parquet('{path}')"
+        ).fetchall():
+            out.add(blocks.of_point(float(x) + 5, float(y) + 5))
+    return out
+
+
+def tiles_plan(pilot: str | None) -> dict:
+    """Every block that stores a feature: water seed rows, Energy water or utility rows, or a Global Dam Watch centre."""
+    if pilot:
+        names = pilot.split(",")
+        for name in names:
+            blocks.corner(name)
+        return {"kind": "tiles", "blocks": names, "pilot": True}
+    water, infra = seed_records(), infra_records()
+    gdw = gdw_home_blocks()
+    kept = [b for b in blocks.all_blocks()
+            if water.get(b, {}).get("rows") or infra_rows(infra.get(b, {})) or b in gdw]
+    return {"kind": "tiles", "blocks": kept, "pilot": False}
+
+
+def tiles_dest(plan: dict) -> str:
+    if plan["pilot"]:
+        return gcs.gs_join(tiles_scratch(), f"pilot/water-{'-'.join(plan['blocks'])}.pmtiles")
+    return rules.DAMS["tiles"]["path"]
+
+
+def run_tiles(plan: dict, work: Path) -> dict:
+    """Write the features of each block, their GeoJSON, one Tippecanoe archive, then publish it."""
+    import subprocess
+
+    rb.require_batch()
+    import global_cropland as store  # tiles/global_cropland.py: upload, cache header, Range check
+    started = time.perf_counter()
+    work.mkdir(parents=True, exist_ok=True)
+    caches = {"infra": work / "seed-infra", "water": work / "seed-water"}
+    for cache in caches.values():
+        cache.mkdir(parents=True, exist_ok=True)
+    con = rb.seedmod.connect(work, SHAPES["tiles"]["duckdb_memory"])
+    gdw = fetch_gdw(work)
+    geojson = work / "water.geojsons"
+    written, by_block = 0, {}
+    order = plan["blocks"]
+    with geojson.open("w") as handle:
+        for position, block in enumerate(order):
+            infra_found, _ = rb.neighbour_seeds(INFRA, block, False)
+            water_found, _ = rb.neighbour_seeds(WATER, block, plan["pilot"])
+            infra_found = [(n, r) for n, r in needed(infra_found, True)
+                           if n == block or r.get("by_subtype", {}).get("water")]  # a neighbour lends only its dams
+            water_found = [(n, r) for n, r in needed(water_found, False) if n == block]
+            keep = {order[position + 1], *blocks.neighbours(order[position + 1])} if position + 1 < len(order) else set()
+            local = {}
+            for kind, found, recipe in (("infra", infra_found, INFRA), ("water", water_found, WATER)):
+                names = {name for name, _ in found} | keep
+                for path in caches[kind].glob("*.parquet"):
+                    if path.stem not in names:
+                        path.unlink()
+                local[kind] = {name: str(rb.fetch_seed(recipe, name, r, caches[kind])) for name, r in found}
+            sources = wtiles.block_sources(
+                con, blocks.bounds(block), local["infra"].get(block), [p for n, p in local["infra"].items() if n != block],
+                local["water"].get(block), gdw)
+            dams, works = work / "dams.parquet", work / "works.parquet"
+            rows = wtiles.write_block_features(con, sources, dams, works)
+            by_block[block] = rows
+            for feature in wtiles.features_from(dams, works, con):
+                handle.write(json.dumps(feature) + "\n")
+                written += 1
+            print(f"{block}: {rows}, {written} features so far", flush=True)
+    read = time.perf_counter()
+    archive = work / "water.pmtiles"
+    subprocess.run(wtiles.tippecanoe_args(geojson, archive), check=True)
+    built = time.perf_counter()
+    by_zoom: dict[int, dict] = {}
+    for (z, _x, _y), data in wtiles.pyramid.read_archive(archive):
+        stat = by_zoom.setdefault(z, {"tiles": 0, "bytes": 0, "largest": 0})
+        stat["tiles"] += 1
+        stat["bytes"] += len(data)
+        stat["largest"] = max(stat["largest"], len(data))
+    zooms = sorted(by_zoom)
+    if not zooms or zooms[0] > wtiles.MIN_ZOOM or zooms[-1] < wtiles.MAX_ZOOM:
+        raise SystemExit(f"the archive holds zooms {zooms}, expected {wtiles.MIN_ZOOM}–{wtiles.MAX_ZOOM}")
+    dest = tiles_dest(plan)
+    if not plan["pilot"] and store.exists(dest):
+        raise SystemExit(f"{dest} exists: not overwritten")
+    store.upload_archive(archive, dest)
+    result = {
+        "archive": dest, "blocks": len(order), "features_written": written,
+        "rows": {k: sum(r[k] for r in by_block.values()) for k in ("dams", "works")},
+        "bytes": archive.stat().st_size, "zooms": {str(z): by_zoom[z] for z in zooms},
+        "read_seconds": round(read - started, 1), "tippecanoe_seconds": round(built - read, 1),
+    }
+    if not plan["pilot"]:
+        store.set_cache_control(dest, CACHE_CONTROL)
+        result["range_check"] = store.check_range(dest)
+        result["cache_control"] = CACHE_CONTROL
+    result.update(wall_seconds=round(time.perf_counter() - started, 1), peak_memory_bytes=rb.seedmod.peak_memory_bytes(),
+                  written=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    record = gcs.gs_join(tiles_scratch(), ("pilot/" if plan["pilot"] else "") + f"water-{'-'.join(order) if plan['pilot'] else 'all'}.json")
+    store.write_json(record, result)
+    print("tiles " + json.dumps(result), flush=True)
+    return result
+
+
 # ---- collect -------------------------------------------------------------------------
 
 
@@ -312,13 +450,17 @@ def batch_job(prefix: str, kind: str, tasks: int, wheel: str, pilot: bool, plan_
     import shards  # tiles/shards.py, on the path roads/batch.py adds
 
     command = f"python3 /tmp/in/water/batch.py run-{kind} --plan /tmp/in/{plan_name} --work /tmp/work" + (" --pilot-run" if pilot else "")
-    script = shards.bootstrap(prefix, wheel, (*CODE_FILES, *RECIPE_COPIES), plan_name) + command + "\n"
-    return shards.job_spec(SHAPES[kind], script, tasks, TASKS, gcs.BATCH_ENV)
+    code = TILE_CODE_FILES if kind == "tiles" else CODE_FILES
+    script = shards.bootstrap(prefix, wheel, (*dict.fromkeys(code), *RECIPE_COPIES), plan_name) + command + "\n"
+    spec = shards.job_spec(SHAPES[kind], script, tasks, TASKS, gcs.BATCH_ENV)
+    if kind == "tiles":
+        spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["imageUri"] = TILES_IMAGE
+    return spec
 
 
 def job_name(kind: str, pilot: str | None) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
-    label = f"-pilot-{pilot.lower().replace('_', '-')}" if pilot else ""
+    label = f"-pilot-{pilot.lower().replace('_', '-').replace(',', '-')}" if pilot else ""
     return f"water-2026-10-{kind}{label}-{stamp}"
 
 
@@ -329,15 +471,26 @@ def gdw_uploaded() -> bool:
     return all(gcs.gs_join(GDW_PATH, f"{p}.parquet") in listed.split() for p in GDW_PARTS)
 
 
+def published(path: str) -> bool:
+    import subprocess
+
+    return subprocess.run(["gcloud", "storage", "ls", path], capture_output=True, text=True).returncode == 0
+
+
 def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
-    plan = make_plan(kind, pilot)
+    if kind == "tiles":
+        plan = tiles_plan(pilot)
+        if not pilot and published(rules.DAMS["tiles"]["path"]):
+            raise SystemExit(f"{rules.DAMS['tiles']['path']} exists: not overwritten")
+    else:
+        plan = make_plan(kind, pilot)
     work = DATA / "batch"
     work.mkdir(parents=True, exist_ok=True)
     wheel = rb.duckdb_wheel(work)
     prefix = scratch()
     name = job_name(kind, pilot)
     plan_name = f"{name}.plan.json"
-    tasks = len(plan["groups"])
+    tasks = 1 if kind == "tiles" else len(plan["groups"])
     config = batch_job(prefix, kind, tasks, wheel.name, bool(pilot), plan_name)
     copies = {}
     for relative, recipe in zip(RECIPE_COPIES, RECIPES.values()):
@@ -347,14 +500,19 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
     (work / plan_name).write_text(json.dumps(plan) + "\n")
     config_path = work / f"{name}.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
-    sizes = [len(g) for g in plan["groups"]]
-    print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, spot {SHAPES[kind]['machine']}")
+    if kind == "tiles":
+        print(f"job {name}: 1 task, {len(plan['blocks'])} blocks, spot {SHAPES[kind]['machine']}, image {TILES_IMAGE}")
+    else:
+        sizes = [len(g) for g in plan["groups"]]
+        print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, spot {SHAPES[kind]['machine']}")
     print(f"config {config_path}")
     print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"tasks:  gcloud batch tasks list --job={name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"cancel: gcloud batch jobs delete {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     if kind == "seed":
         print(f"output: {WATER['seed']['path']}")
+    elif kind == "tiles":
+        print(f"output: {tiles_dest(plan)}")
     elif pilot:
         print(f"output: {gcs.gs_join(scratch(), 'pilot/')}")
     else:
@@ -364,7 +522,9 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
         return
     if kind == "sprout" and not gdw_uploaded():
         raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}: run python water/seed.py gdw-seed --upload")
-    for relative in CODE_FILES:
+    if kind == "tiles" and not gdw_uploaded():
+        raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}")
+    for relative in dict.fromkeys(TILE_CODE_FILES if kind == "tiles" else CODE_FILES):
         gcs.upload_with_gcloud(ROOT / relative, prefix + "code/" + relative)
     for relative, local in copies.items():
         gcs.upload_with_gcloud(local, prefix + "code/" + relative)
@@ -377,8 +537,8 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "collect", "records"))
-    parser.add_argument("kind", nargs="?", choices=("seed", "sprout"))
+    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "run-tiles", "collect", "records"))
+    parser.add_argument("kind", nargs="?", choices=("seed", "sprout", "tiles"))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--pilot", nargs="?", const="", help="one block, for example 10N_100E; with records, the pilot's")
@@ -391,6 +551,8 @@ def main() -> None:
         command_submit(args.kind, args.pilot or None, args.approved)
     elif args.command == "run-seed":
         run_seed(json.loads(args.plan.read_text()), args.work)
+    elif args.command == "run-tiles":
+        run_tiles(json.loads(args.plan.read_text()), args.work)
     elif args.command == "run-sprout":
         run_sprout(json.loads(args.plan.read_text()), args.work, args.pilot_run)
     elif args.command == "collect":

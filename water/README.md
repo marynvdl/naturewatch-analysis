@@ -212,3 +212,38 @@ The Laos differences are the cell centres on a reservoir or canal edge explained
 | Sprouts and pilot | 2.28 + 0.5 on spot `e2-highmem-2`, 100 GB `pd-standard` | about $0.13, plus under $0.01 of disk | 1,128,657,134 bytes | about $0.03 |
 
 About $0.23 of compute in all, against $0.36–0.65 in the revised estimate and $0.35–0.70 in task 01's: the seed kept 3% of `base/water`, not 10–34%. Storage about $0.05 a month.
+
+## Task 03 runs (3 December 2026)
+
+`water/batch.py submit tiles` builds `water.pmtiles` in one task on the places Tippecanoe image, as energy's power-sites. Each block writes the features stored in it: an OpenStreetMap row from its own seed block, a Global Dam Watch row from the block holding its bbox centre (`water/tiles.py block_sources`). The neighbours' OpenStreetMap dams near the block, and the Global Dam Watch dams and reservoirs that the block's rows reach, are read too, so a dam keeps the OpenStreetMap name of the dam across a block edge.
+
+```
+python water/batch.py submit tiles --pilot 10N_100E,30S_030E [--approved]   # to scratch
+python water/batch.py submit tiles --approved                                # gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles
+MAPBOX_ACCESS_TOKEN=pk... python water/preview.py [--remote]                 # http://localhost:8767/preview.html
+```
+
+`water/preview.py` serves every archive in `data/water/tiles/` (or, with `--remote`, the published one) on a Mapbox map in placeholder blues, with buttons for Orange, Laos and Kruger and the card on click.
+
+**Pilot, `10N_100E` and `30S_030E`.** The second block holds Kruger National Park, which the user asked to see. Submitted at 08:21 UTC as `water-2026-10-tiles-pilot-10n-100e-30s-030e-202612030821`: one spot `e2-standard-8`, 100 GB `pd-standard`. It wrote `gs://nature-watch-bucket/scratch/water/tiles/pilot/water-10N_100E-30S_030E.pmtiles` and its record.
+
+```bash
+gcloud batch jobs describe water-2026-10-tiles-pilot-10n-100e-30s-030e-202612030821 --location=europe-west1 --project=nature-watch-387210
+```
+
+Pilot result: 40 s of job, 13.6 s writing features, 10.9 s of Tippecanoe, peak 1.4 GB. 23,488 dams and reservoirs and 34,424 works, 115,152 features written, 15,964,637 bytes, zooms 2–13. The largest tile is 62,337 bytes at zoom 6, under Tippecanoe's 500 KB limit.
+
+| Zoom | 2 | 4 | 6 | 8 | 10 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Tiles | 2 | 3 | 13 | 82 | 859 | 6,562 | 14,806 |
+| Bytes | 11,116 | 27,162 | 268,947 | 593,616 | 1,858,710 | 3,674,544 | 5,567,324 |
+
+**Check against task 01.** Inside the Laos window (0.05° in from its edge), the distinct feature properties at zooms 13, 10 and 8 equal the task 01 window archive's in every layer: 243 dams, 1,421 reservoirs and 101 works at zoom 13. Renders over imagery at zoom 8 and 13 of Laos and Kruger are in `data/water/renders/pilot-*.png` (not committed): the Phalaborwa Barrage reservoir follows the Olifants, and Nam Theun 2 sits on its lake.
+
+**Revised cost, from the pilot.** For approval before the full job. Spot `e2-standard-8` about $0.14 an hour. 342 blocks store a feature. Every block fetches its own Energy seed block and its neighbours' when they hold dams: about 11.6 GB of Energy seed, read two to three times as the cache moves, at about 35 MB/s inside the region.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| `water.pmtiles` | 342 blocks, about 2.7 million dams, reservoirs and works (the sprouts' counts), about 5.3 million features written, then one Tippecanoe run | one spot `e2-standard-8`, 100 GB `pd-standard`, 45–90 minutes | about $0.10–0.21, plus about $0.01 of disk | 0.5–1.2 GB (the pilot: 275 bytes a row) | about $0.01–0.03 |
+
+Against $0.10–0.30 and 1.5–4 GB in the task 01 estimate. The pilot used under 1 machine-minute, under $0.01.

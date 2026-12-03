@@ -64,14 +64,17 @@ def is_kept_pipeline(tags: dict | None) -> bool:
 
 
 def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_match: str | None = None,
-               match: bool = True) -> str:
+               match: bool = True, home: bool = False) -> str:
     """Every kept dam and reservoir with its kind, source, value, card and geometry. Sources are table expressions.
 
     An OpenStreetMap dam near a Global Dam Watch dam is kept as a line, without a card of its own (it has gdw_id),
     and lends its name to that dam's card. `match=False` skips that match, which only the cards need.
     An OpenStreetMap reservoir is dropped when it meets a reservoir of `gdw_match` (by default `gdw_reservoirs`):
     a Batch block passes every Global Dam Watch reservoir its OpenStreetMap reservoirs reach, not only its own.
+    With `home`, every source has a boolean `home` column and every row carries it: the tiles job writes a feature
+    only from the block it belongs to, while reading the neighbours for the dam match.
     """
+    h = ", home" if home else ""
     osm_dams = _dams["osm_dams"]
     osm_res = _dams["osm_reservoirs"]
     g = GDW_CARD
@@ -94,7 +97,7 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_m
         WITH gd AS (SELECT * FROM {gdw_dams}),
         gr AS (SELECT * FROM {gdw_reservoirs}),
         od AS (
-            SELECT {o['name']} AS name, osm_id, source_tags, geometry FROM {infra}
+            SELECT {o['name']} AS name, osm_id, source_tags, geometry{h} FROM {infra}
             WHERE subtype = '{osm_dams['subtype']}' AND class IN ({quoted(osm_dams['classes'])})
         ),
         od_match AS ({f"""
@@ -113,23 +116,24 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_m
         )
         SELECT 'dam' AS kind, 'gdw' AS source, coalesce(n.name, {gdw_value(g['name'])}, {gdw_value(g['reservoir'])}) AS name,
                CASE WHEN n.name IS NOT NULL THEN {gdw_value(g['name'])} END AS alt_name, {gdw_cols()},
-               NULL AS osm_id, gd.geometry
+               NULL AS osm_id, gd.geometry{', gd.home' if home else ''}
         FROM gd LEFT JOIN osm_name n ON n.matched = gd.{g['gdw_id']}
         UNION ALL BY NAME
         SELECT 'reservoir' AS kind, 'gdw' AS source, coalesce({gdw_value(g['reservoir'])}, {gdw_value(g['name'])}) AS name,
-               NULL AS alt_name, {gdw_cols()}, NULL AS osm_id, geometry
+               NULL AS alt_name, {gdw_cols()}, NULL AS osm_id, geometry{h}
         FROM gr
         UNION ALL BY NAME
-        SELECT 'dam' AS kind, 'osm' AS source, name, NULL AS alt_name, {osm_cols}, osm_id, geometry, matched AS gdw_id
+        SELECT 'dam' AS kind, 'osm' AS source, name, NULL AS alt_name, {osm_cols}, osm_id, geometry, matched AS gdw_id{h}
         FROM od_match
         UNION ALL BY NAME
-        SELECT 'reservoir' AS kind, 'osm' AS source, {o['name']} AS name, NULL AS alt_name, {osm_cols}, NULL::INTEGER AS gdw_id, osm_id, geometry
+        SELECT 'reservoir' AS kind, 'osm' AS source, {o['name']} AS name, NULL AS alt_name, {osm_cols}, NULL::INTEGER AS gdw_id, osm_id, geometry{h}
         FROM ow WHERE ow_row NOT IN (SELECT ow_row FROM ow_met)
     """
 
 
-def works_query(infra: str, water: str) -> str:
-    """Every kept water work with its kind, card and geometry."""
+def works_query(infra: str, water: str, home: bool = False) -> str:
+    """Every kept water work with its kind, card and geometry, and `home` from the sources when asked (see dams_query)."""
+    h = ", home" if home else ""
     card = ", ".join(f"{sql} AS {key}" for key, sql in WORKS_CARD.items())
     parts = []
     for kind, rule in KINDS.items():
@@ -142,7 +146,7 @@ def works_query(infra: str, water: str) -> str:
             where += f" AND class IN ({quoted(rule['classes'])})"
         if "substance" in rule:
             where += f" AND source_tags['substance'] IN ({quoted(rule['substance'])})"
-        parts.append(f"SELECT '{kind}' AS kind, {card}, geometry FROM {source} WHERE {where}")
+        parts.append(f"SELECT '{kind}' AS kind, {card}, geometry{h} FROM {source} WHERE {where}")
     return "\nUNION ALL\n".join(parts)
 
 
