@@ -180,3 +180,35 @@ gcloud batch jobs delete water-2026-10-sprout-202612030710 --location=europe-wes
 ```
 
 `python water/batch.py collect` writes the VRTs and STAC files once every block has a record.
+
+Sprout result: the job ran 22 min, 07:13–07:35 UTC, every task succeeding first time; the 32-CPU quota ran 7 machines at once. 648 records. Block time 7,962 s in all (877 s of seed fetches), the longest blocks 70 s (`40N_000E` and `40N_010W`), peak 5.0 GB.
+
+| | `dams` | `water-works` |
+| --- | --- | --- |
+| Blocks with a COG | 287 | 278 |
+| Features burned | 1,425,880 | 1,233,356 |
+| Marked cells | 1,041,026,286 (1,037,842,486 reservoir, 3,183,800 dam) | 58,248,581 (53,320,748 canal, 3,300,999 pipeline, 1,203,675 wastewater, 423,159 weir) |
+| Bytes | 569,012,249 (largest block `30N_090W`, 3,617,550) | 558,871,598 (largest `30N_110E`, 4,554,213) |
+| Burn and write | 3,568 s | 3,504 s |
+
+`python water/batch.py collect` wrote `dams-2026-10.vrt` and `water-works-2026-10.vrt`, with no nodata, and the STAC files `collection.json` and `<sprout id>.json` beside them. The dams STAC names both sources, licence `CC-BY-4.0 AND ODbL-1.0`. The pilot's scratch objects are deleted.
+
+**Check against task 01.** Cut from the two VRTs:
+
+| | Orange | Laos |
+| --- | --- | --- |
+| Seed rows (Overture ids) | 809, the same as task 01 | 1,799, the same as task 01 |
+| `dams` cells | equal in every cell | 261 reservoir cells differ, the pilot's edge ties |
+| `water-works` cells | equal in every cell | 2 canal cells differ, the same ties |
+
+The Laos differences are the cell centres on a reservoir or canal edge explained under the sprout pilot. They are not on the window edge.
+
+**Run record and cost.**
+
+| Step | Task-hours (running, plus about 1.5 minutes of start-up a task) | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- |
+| Global Dam Watch seed | laptop | none | 78,461,185 bytes | under $0.01 |
+| Water seed and pilot | 0.86 + 0.5 on spot `e2-standard-4` | about $0.10 | 1,079,138,531 bytes | about $0.02 |
+| Sprouts and pilot | 2.28 + 0.5 on spot `e2-highmem-2`, 100 GB `pd-standard` | about $0.13, plus under $0.01 of disk | 1,128,657,134 bytes | about $0.03 |
+
+About $0.23 of compute in all, against $0.36–0.65 in the revised estimate and $0.35–0.70 in task 01's: the seed kept 3% of `base/water`, not 10–34%. Storage about $0.05 a month.
