@@ -254,3 +254,28 @@ Against $0.10–0.30 and 1.5–4 GB in the task 01 estimate. The pilot used unde
 gcloud batch jobs describe water-2026-10-tiles-202612030859 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete water-2026-10-tiles-202612030859 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+**Run record.** The job succeeded in 24 minutes, 09:02–09:26 UTC: 917 s fetching seeds and writing features for 342 blocks, 488 s of Tippecanoe, peak 2.0 GB. 1,425,138 dams and reservoirs and 1,231,529 works, 5,288,195 features written. It published `water.pmtiles`, 706,501,497 bytes, zooms 2–13, with `Cache-Control: public, max-age=31536000, immutable`.
+
+| Zoom | Tiles | Bytes | Largest tile |
+| --- | --- | --- | --- |
+| 2 | 11 | 500,247 | 124,720 |
+| 4 | 91 | 1,204,505 | 117,645 |
+| 6 | 879 | 9,082,265 | 159,513 |
+| 8 | 7,895 | 24,097,917 | 94,114 |
+| 9 | 22,973 | 35,766,224 | 142,423 |
+| 10 | 64,475 | 81,938,672 | 265,919 |
+| 11 | 167,955 | 114,506,683 | 198,868 |
+| 12 | 394,041 | 166,756,505 | 93,158 |
+| 13 | 837,350 | 255,774,662 | 36,851 |
+
+Every tile is under Tippecanoe's 500 KB limit, the largest 266 KB at zoom 10, and the archive did not extend past zoom 13, so `--drop-densest-as-needed` dropped no feature.
+
+**Checks on the published archive.** A Range request with `Origin: http://localhost:5173` answers 206 with `Access-Control-Allow-Origin: http://localhost:5173` and the cache header. The metadata names the archive `water`, both recipe ids, and the attribution "Global Dam Watch v1.0, Lehner et al. 2024 (doi:10.1038/s41597-024-03752-9); © OpenStreetMap contributors, Overture Maps Foundation", with the layers `dams`, `reservoirs` and `works`. Inside the Orange window (0.05° in from its edge), which spans two blocks, the distinct feature properties at zoom 13 equal the task 01 window archive's: 230 dams, 307 reservoirs and 534 works. `python water/preview.py --remote` shows the published archive.
+
+| Step | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- |
+| Pilot | spot `e2-standard-8`, 40 s | under $0.01 | deleted | |
+| `water.pmtiles` | spot `e2-standard-8`, 100 GB `pd-standard`, 24 minutes and start-up | about $0.06, plus under $0.01 of disk | 706,501,497 bytes | about $0.02 |
+
+About $0.07 in all, against $0.10–0.21 in the revised estimate and $0.10–0.30 in task 01's. The scratch under `gs://nature-watch-bucket/scratch/water/` (the pilot archive, the job record and the job code, 40.7 MB) is deleted. No Batch job is left running.
