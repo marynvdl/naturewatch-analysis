@@ -247,3 +247,10 @@ Pilot result: 40 s of job, 13.6 s writing features, 10.9 s of Tippecanoe, peak 1
 | `water.pmtiles` | 342 blocks, about 2.7 million dams, reservoirs and works (the sprouts' counts), about 5.3 million features written, then one Tippecanoe run | one spot `e2-standard-8`, 100 GB `pd-standard`, 45–90 minutes | about $0.10–0.21, plus about $0.01 of disk | 0.5–1.2 GB (the pilot: 275 bytes a row) | about $0.01–0.03 |
 
 Against $0.10–0.30 and 1.5–4 GB in the task 01 estimate. The pilot used under 1 machine-minute, under $0.01.
+
+**Full run.** Approved by the user on 3 December 2026 with the revised cost above. Submitted at 08:59 UTC as `water-2026-10-tiles-202612030859`: one task, 342 blocks, spot `e2-standard-8`, 100 GB `pd-standard`, one retry. It writes `gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles` and its record `gs://nature-watch-bucket/scratch/water/tiles/water-all.json`.
+
+```bash
+gcloud batch jobs describe water-2026-10-tiles-202612030859 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-tiles-202612030859 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
