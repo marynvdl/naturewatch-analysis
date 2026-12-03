@@ -285,3 +285,70 @@ def test_the_water_batch_plan_and_records(monkeypatch):
     vrt = batch.rb.vrt_text(batch.stac_recipe("dams"), [{"block": "10N_100E", "width": 40000, "height": 40000,
                                                           "transform": [100, 0.00025, 0, 20, 0, -0.00025], "bytes": 9}], ("kind",))
     assert "blocks/10N_100E.tif" in vrt and "<Description>kind</Description>" in vrt
+
+
+# ---- task 03: the archive, block by block -----------------------------------------------
+
+BBOX = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)} AS bbox"
+GDW_COLS = ("{id} AS GDW_ID, '{name}' AS DAM_NAME, '' AS RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM, -99 AS DAM_HGT_M, "
+            "-99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE")
+
+
+def two_blocks(con, tmp_path):
+    """Blocks 0N_000E and 0N_010E. A Global Dam Watch dam at 9.998°E, in the west block; the OpenStreetMap dam on it
+    lies at 10.002°E, stored in the east block. A canal crosses the edge, stored in the west block."""
+    def infra(name, rows):
+        values = ", ".join(rows)
+        return write_parquet(con, f"SELECT *, {BBOX} FROM (SELECT * FROM (VALUES {values}) t(subtype, class, name, osm_id, source_tags, geometry))",
+                             tmp_path / f"infra-{name}.parquet")
+    west = infra("west", ["('water', 'weir', NULL::VARCHAR, 'w9', MAP {'a': 'b'}, ST_GeomFromText('LINESTRING(5 5, 5.001 5)'))"])
+    east = infra("east", ["('water', 'dam', 'Gariep Dam', 'w1', MAP {'a': 'b'}, ST_GeomFromText('LINESTRING(10.002 5, 10.003 5)'))"])
+    water_w = write_parquet(con, f"""SELECT *, {BBOX} FROM (SELECT 'c1' AS id, 'canal' AS subtype, 'canal' AS class, 'Long canal' AS name,
+        'w5' AS osm_id, MAP {{'a': 'b'}} AS source_tags, ST_GeomFromText('LINESTRING(9 5, 10.5 5)') AS geometry)""", tmp_path / "water-west.parquet")
+    gdw = {"barriers": write_parquet(con, f"SELECT *, {BBOX} FROM (SELECT {GDW_COLS.format(id=1, name='Hendrik Verwoerd')}, ST_Point(9.998, 5.0) AS geometry)",
+                                     tmp_path / "barriers.parquet"),
+           "reservoirs": write_parquet(con, f"SELECT *, {BBOX} FROM (SELECT {GDW_COLS.format(id=1, name='Hendrik Verwoerd')}, "
+                                       f"ST_GeomFromText('POLYGON((9.99 5.01, 9.997 5.01, 9.997 5.02, 9.99 5.02, 9.99 5.01))') AS geometry)",
+                                       tmp_path / "reservoirs.parquet")}
+    return west, east, water_w, gdw
+
+
+def test_each_feature_is_written_once_and_a_dam_takes_the_osm_name_across_the_block_edge(con, tmp_path):
+    west, east, water_w, gdw = two_blocks(con, tmp_path)
+    out = {}
+    for name, bounds, home, other, water in (("west", (0.0, 0.0, 10.0, 10.0), west, [east], water_w),
+                                             ("east", (10.0, 0.0, 20.0, 10.0), east, [west], None)):
+        sources = tiles.block_sources(con, bounds, home, other, water, gdw)
+        rows = tiles.write_block_features(con, sources, tmp_path / f"dams-{name}.parquet", tmp_path / f"works-{name}.parquet")
+        read = lambda f, cols: con.execute(f"SELECT {cols} FROM read_parquet('{f}') ORDER BY ALL").fetchall() if f.exists() else []  # noqa: E731
+        dams = read(tmp_path / f"dams-{name}.parquet", "kind, source, name, alt_name, gdw_id")
+        works = read(tmp_path / f"works-{name}.parquet", "kind, name")
+        out[name] = (rows, dams, works)
+    assert out["west"][1] == [("dam", "gdw", "Gariep Dam", "Hendrik Verwoerd", 1), ("reservoir", "gdw", "Hendrik Verwoerd", None, 1)]
+    assert out["west"][2] == [("canal", "Long canal"), ("weir", None)]
+    assert out["east"][1] == [("dam", "osm", "Gariep Dam", None, 1)]  # matched to the dam across the edge
+    assert out["east"][2] == [] and out["east"][0]["works"] == 0  # the canal belongs to the west block; no empty file
+
+
+def test_the_tile_features_of_a_block_follow_the_window_rules(con, tmp_path):
+    west, east, water_w, gdw = two_blocks(con, tmp_path)
+    sources = tiles.block_sources(con, (10.0, 0.0, 20.0, 10.0), east, [west], None, gdw)
+    tiles.write_block_features(con, sources, tmp_path / "d.parquet", tmp_path / "w.parquet")
+    features = list(tiles.features_from(tmp_path / "d.parquet", tmp_path / "w.parquet", con))
+    assert [(f["tippecanoe"]["layer"], f["properties"]) for f in features] == [("dams", {"source": "osm", "gdw_id": 1})]
+
+
+def test_the_tiles_plan_and_archive_metadata(monkeypatch):
+    batch = load("batch")
+    assert batch.tiles_plan("10N_100E,30S_030E") == {"kind": "tiles", "blocks": ["10N_100E", "30S_030E"], "pilot": True}
+    assert batch.tiles_dest(batch.tiles_plan("10N_100E,30S_030E")).endswith("scratch/water/tiles/pilot/water-10N_100E-30S_030E.pmtiles")
+    assert batch.tiles_dest({"pilot": False, "blocks": []}) == "gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles"
+    monkeypatch.setattr(batch, "seed_records", lambda: {"0N_000E": {"rows": 3}})
+    monkeypatch.setattr(batch, "infra_records", lambda: {"10N_010E": {"by_subtype": {"power": 4}}, "20N_020E": {"by_subtype": {"utility": 1}}})
+    monkeypatch.setattr(batch, "gdw_home_blocks", lambda: {"30N_030E"})
+    assert batch.tiles_plan(None)["blocks"] == [b for b in batch.blocks.all_blocks() if b in {"0N_000E", "20N_020E", "30N_030E"}]
+    assert "-pilot-10n-100e-30s-030e-" in batch.job_name("tiles", "10N_100E,30S_030E")
+    args = tiles.tippecanoe_args(Path("in.geojsons"), Path("out.pmtiles"))
+    attribution = args[args.index("-A") + 1]
+    assert "Global Dam Watch" in attribution and "OpenStreetMap" in attribution
+    assert args[args.index("-Z") + 1] == "2" and args[args.index("-z") + 1] == "13"

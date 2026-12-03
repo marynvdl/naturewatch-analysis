@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water tiles preview</title>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.js"></script>
+<script src="/config.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; }
+  #bar { position: absolute; z-index: 2; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+         background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; }
+  #map { position: absolute; inset: 0; }
+  #legend { position: absolute; z-index: 2; left: 8px; bottom: 24px; background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; line-height: 1.5; max-width: 260px; }
+  #note { font-size: 12px; color: #444; margin-top: 4px; }
+  .sw { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 6px; }
+  .mapboxgl-popup-content table { border-collapse: collapse; } .mapboxgl-popup-content td { padding: 1px 6px 1px 0; vertical-align: top; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <select id="archive"></select>
+  <select id="basemap">
+    <option value="satellite">Satellite (app)</option>
+    <option value="standard">Standard monochrome (app)</option>
+  </select>
+  <span id="windows"></span>
+  <span id="zoom"></span>
+</div>
+<div id="map"></div>
+<div id="legend"></div>
+<script>
+const C = window.WATER;
+const STYLES = {
+  standard: { style: 'mapbox://styles/mapbox/standard', config: { basemap: { theme: 'monochrome', lightPreset: 'day' } } },
+  satellite: { style: 'mapbox://styles/nature-watch/clhasd44b012301pg7dilg74p' },
+};
+// Placeholder blues and teals; the map colours are chosen in the app (Water task 04).
+const COL = { gdw: '#08519c', osm: '#4292c6', canal: '#00bcd4', weir: '#ffffff', pipeline: '#7b61ff', wastewater: '#8d6e63' };
+const POINT_MAX = C.point_max_zoom;
+const kindColour = ['match', ['get', 'kind'], 'canal', COL.canal, 'weir', COL.weir, 'pipeline', COL.pipeline, 'wastewater', COL.wastewater, '#999'];
+const srcColour = ['match', ['get', 'source'], 'gdw', COL.gdw, COL.osm];
+
+const sel = document.getElementById('archive');
+for (const a of C.archives) { const o = document.createElement('option'); o.value = a; o.textContent = a.split('/').pop(); sel.appendChild(o); }
+const P = new URLSearchParams(location.search);
+if (P.get('a')) sel.value = P.get('a');
+const basemapSel = document.getElementById('basemap');
+
+mapboxgl.accessToken = C.token;
+const map = new mapboxgl.Map({ container: 'map', ...STYLES[basemapSel.value], projection: 'globe', center: [104.5, 18.3], zoom: 7, hash: true });
+map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+map.addControl(new mapboxgl.ScaleControl(), 'bottom-right');
+for (const [name, b] of Object.entries(C.windows)) {
+  const btn = document.createElement('button');
+  btn.textContent = name;
+  btn.onclick = () => map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
+  document.getElementById('windows').appendChild(btn);
+}
+
+const IDS = [];
+function add(id, spec) { map.addLayer({ id, source: 'water', ...spec }); IDS.push(id); }
+function draw() {
+  while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
+  if (map.getSource('water')) map.removeSource('water');
+  const url = sel.value.startsWith('http') ? sel.value : location.origin + sel.value;
+  map.addSource('water', { type: 'vector', url });
+  const poly = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
+  const line = ['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]];
+  add('reservoirs', { 'source-layer': 'reservoirs', type: 'fill', paint: { 'fill-color': srcColour, 'fill-opacity': 0.75 } });
+  add('works-pond', { 'source-layer': 'works', type: 'fill', filter: poly, paint: { 'fill-color': kindColour, 'fill-opacity': 0.8 } });
+  add('works-line', { 'source-layer': 'works', type: 'line', filter: line,
+    paint: { 'line-color': kindColour, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 12, 2.5] } });
+  add('dams-shape', { 'source-layer': 'dams', type: 'line', minzoom: POINT_MAX + 1, filter: ['!=', ['geometry-type'], 'Point'],
+    paint: { 'line-color': '#ffcc00', 'line-width': 3 } });
+  add('dams-point', { 'source-layer': 'dams', type: 'circle', filter: ['==', ['geometry-type'], 'Point'],
+    paint: { 'circle-color': '#ffcc00', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 1.5, 9, 4],
+             'circle-stroke-color': srcColour, 'circle-stroke-width': ['case', ['==', ['get', 'source'], 'gdw'], 1.5, 0] } });
+  document.getElementById('legend').innerHTML =
+    `<b>Reservoirs</b><br><span class="sw" style="background:${COL.gdw}"></span>Global Dam Watch<br><span class="sw" style="background:${COL.osm}"></span>OpenStreetMap` +
+    `<br><b>Dams</b><br><span class="sw" style="background:#ffcc00;border-radius:6px;border:2px solid ${COL.gdw}"></span>Global Dam Watch, from zoom 2<br>` +
+    `<span class="sw" style="background:#ffcc00;border-radius:6px"></span>OpenStreetMap, from zoom 7` +
+    `<br><b>Water works, from zoom 6</b><br>` + ['canal', 'weir', 'pipeline', 'wastewater'].map(k => `<span class="sw" style="background:${COL[k]};border:1px solid #0004"></span>${k}`).join('<br>') +
+    `<div id="note">Placeholder colours. Dams are dots to zoom ${POINT_MAX}, then lines. Cards from zoom ${POINT_MAX + 1}: click a feature.</div>`;
+}
+map.on('click', e => {
+  const f = map.queryRenderedFeatures(e.point, { layers: IDS })[0];
+  if (!f) return;
+  const p = f.properties;
+  const rows = [['layer', f.sourceLayer], ...Object.entries(p).filter(([k]) => k !== 'osm_id')].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  const osm = p.osm_id ? `<a target="_blank" href="https://www.openstreetmap.org/${{ n: 'node', w: 'way', r: 'relation' }[p.osm_id[0]]}/${p.osm_id.slice(1)}">OpenStreetMap</a>` : '';
+  new mapboxgl.Popup().setLngLat(e.lngLat).setHTML(`<table>${rows}</table>${osm}`).addTo(map);
+});
+map.on('style.load', draw);
+sel.onchange = draw;
+basemapSel.onchange = () => { const s = STYLES[basemapSel.value]; map.setStyle(s.style, s.config ? { config: s.config } : undefined); };
+const zoomEl = document.getElementById('zoom');
+const showZoom = () => { zoomEl.textContent = `zoom ${map.getZoom().toFixed(1)}`; };
+map.on('zoom', showZoom); map.on('load', showZoom);
+</script>
+</body>
+</html>

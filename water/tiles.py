@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE.parent / "tiles"))
 sys.path.append(str(HERE))
 
 import pyramid  # noqa: E402
-import rules  # noqa: E402
+import rules  # noqa: E402  water/rules.py
 import seed as roads_seed  # noqa: E402
 
 DATA = HERE.parent / "data" / "water"
@@ -44,15 +44,27 @@ def clean(props: dict) -> dict:
 
 
 def features(name: str):
-    import duckdb
+    """The window's tile features, from water/sprout.py features."""
+    yield from features_from(DATA / "features" / f"dams-{name}.parquet", DATA / "features" / f"water-works-{name}.parquet")
 
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
-    dams = DATA / "features" / f"dams-{name}.parquet"
+
+def features_from(dams: Path | None, works: Path | None, con=None):
+    """GeoJSON features with a Tippecanoe layer and zoom range, from kept dams and works rows (DAM_COLUMNS, WORK_COLUMNS).
+    A missing file is skipped."""
+    if con is None:
+        import duckdb
+
+        con = duckdb.connect()
+        con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
+    if dams is not None and not Path(dams).exists():
+        dams = None
+    if works is not None and not Path(works).exists():
+        works = None
     columns = [c for c in rules.DAM_COLUMNS]
-    for row in con.execute(
+    rows = con.execute(
         f"SELECT {', '.join(columns)}, ST_AsGeoJSON(geometry), ST_AsGeoJSON(ST_PointOnSurface(geometry)) FROM read_parquet('{dams}')"
-    ).fetchall():
+    ).fetchall() if dams is not None else []
+    for row in rows:
         props = clean(dict(zip(columns, row[: len(columns)])))
         shape, point = json.loads(row[-2]), json.loads(row[-1])
         kind = props.pop("kind")
@@ -72,7 +84,8 @@ def features(name: str):
         card = {"source": "osm", "gdw_id": props["gdw_id"]} if matched else props
         yield {"type": "Feature", "properties": card, "geometry": shape,
                "tippecanoe": {"layer": "dams", "minzoom": POINT_MAX_ZOOM + 1, "maxzoom": MAX_ZOOM}}
-    works = DATA / "features" / f"water-works-{name}.parquet"
+    if works is None:
+        return
     columns = rules.WORK_COLUMNS
     for row in con.execute(f"SELECT {', '.join(columns)}, ST_AsGeoJSON(geometry) FROM read_parquet('{works}')").fetchall():
         props = clean(dict(zip(columns, row[: len(columns)])))
@@ -81,6 +94,80 @@ def features(name: str):
                "tippecanoe": {"layer": "works", "minzoom": WORKS_MIN_ZOOM, "maxzoom": POINT_MAX_ZOOM}}
         yield {"type": "Feature", "properties": props, "geometry": shape,
                "tippecanoe": {"layer": "works", "minzoom": POINT_MAX_ZOOM + 1, "maxzoom": MAX_ZOOM}}
+
+
+# ---- the global archive, block by block ------------------------------------------------
+
+EMPTY_INFRA = ("(SELECT NULL::VARCHAR AS subtype, NULL::VARCHAR AS class, NULL::VARCHAR AS name, NULL::VARCHAR AS osm_id, "
+               "NULL::MAP(VARCHAR, VARCHAR) AS source_tags, NULL::GEOMETRY AS geometry, false AS home WHERE false)")
+EMPTY_WATER = ("(SELECT NULL::VARCHAR AS subtype, NULL::VARCHAR AS class, NULL::VARCHAR AS name, NULL::VARCHAR AS osm_id, "
+               "NULL::MAP(VARCHAR, VARCHAR) AS source_tags, NULL::GEOMETRY AS geometry, true AS home, "
+               "NULL::STRUCT(xmin DOUBLE, ymin DOUBLE, xmax DOUBLE, ymax DOUBLE) AS bbox WHERE false)")
+
+
+def meets(bounds, pad: float = 0.0) -> str:
+    west, south, east, north = bounds
+    return (f"bbox.xmin <= {east + pad} AND bbox.xmax >= {west - pad} "
+            f"AND bbox.ymin <= {north + pad} AND bbox.ymax >= {south - pad}")
+
+
+def files(paths) -> str:
+    return "[" + ", ".join(f"'{p}'" for p in paths) + "]"
+
+
+def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[str], water_home: str | None,
+                  gdw: dict[str, str]) -> dict[str, str]:
+    """Table expressions for one block's tile features, each with a boolean `home`.
+
+    A row is home when it is stored in this block: an OpenStreetMap row in the block's own seed file, a Global Dam
+    Watch row when its bbox centre is in the block. Only home rows are written, so each feature is written once.
+    The neighbours' OpenStreetMap dams near the block, and the Global Dam Watch dams and reservoirs that the home
+    rows reach, are read too, so the dam match and the reservoir test see across the block edge.
+    """
+    dam_rule = rules.DAMS["dams"]["osm_dams"]
+    pad = rules.MATCH_DEG
+    centre, _ = roads_seed.centre_filter(block_bounds)
+    infra_files = ([infra_home] if infra_home else []) + infra_other
+    if infra_files:
+        home = f"filename = '{infra_home}'" if infra_home else "false"
+        infra = (
+            f"(SELECT * EXCLUDE (filename), {home} AS home FROM read_parquet({files(infra_files)}, filename = true) "
+            f"WHERE subtype IN ('water', 'utility') AND ({home} OR (subtype = '{dam_rule['subtype']}' "
+            f"AND class IN ({rules.quoted(dam_rule['classes'])}) AND {meets(block_bounds, pad)})))"
+        )
+    else:
+        infra = EMPTY_INFRA
+    water = f"(SELECT *, true AS home FROM read_parquet('{water_home}'))" if water_home else EMPTY_WATER
+    west, south, east, north = block_bounds
+    reach = con.execute(f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {infra}").fetchone()
+    if reach[0] is not None:
+        west, south, east, north = min(west, reach[0]), min(south, reach[1]), max(east, reach[2]), max(north, reach[3])
+    res_rule = rules.DAMS["dams"]["osm_reservoirs"]
+    res_reach = con.execute(
+        f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {water} "
+        f"WHERE subtype = '{res_rule['subtype']}' AND class IN ({rules.quoted(res_rule['classes'])})"
+    ).fetchone()
+    res_where = f" OR {meets(res_reach)}" if res_reach[0] is not None else ""
+    return {
+        "infra": infra,
+        "water": water,
+        "gdw_dams": f"(SELECT *, ({centre}) AS home FROM read_parquet('{gdw['barriers']}') "
+                    f"WHERE ({centre}) OR {meets((west, south, east, north), pad)})",
+        "gdw_reservoirs": f"(SELECT *, ({centre}) AS home FROM read_parquet('{gdw['reservoirs']}') WHERE ({centre}){res_where})",
+    }
+
+
+def write_block_features(con, sources: dict[str, str], dams: Path, works: Path) -> dict[str, int]:
+    """The block's home dams and works rows, with their cards, as Parquet. Returns rows by layer."""
+    dams_sql = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"], home=True)
+    works_sql = rules.works_query(sources["infra"], sources["water"], home=True)
+    out = {}
+    for name, sql, dest in (("dams", dams_sql, dams), ("works", works_sql, works)):
+        con.execute(f"COPY (SELECT * EXCLUDE (home) FROM ({sql}) WHERE home) TO '{dest}' (FORMAT parquet)")
+        out[name] = int(con.execute(f"SELECT count(*) FROM read_parquet('{dest}')").fetchone()[0])
+        if not out[name]:  # an empty COPY stores geometry as BLOB, which ST_AsGeoJSON cannot read
+            dest.unlink()
+    return out
 
 
 def tippecanoe_args(source: Path, dest: Path) -> list[str]:
