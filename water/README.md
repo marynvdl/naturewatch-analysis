@@ -160,3 +160,23 @@ Sprout pilot result: 45 s of job, 32.4 s for the block (6.4 s fetching seeds), p
 | Sprouts | 648 blocks in 20 tasks; about 543 have water in or beside them, at 30–80 s each for both layers; the rest write only a record | spot `e2-highmem-2`, 5–9 task-hours, about 30–60 minutes of wall time | about $0.23–0.41, plus about $0.03 of standard disk | 1.3–3.6 GB (each block COG carries about 1.9 MB of empty tiles) | about $0.03–0.08 |
 
 One-off compute about $0.36–0.65, against $0.35–0.70 in the task 01 estimate. The two pilots used about 1.5 machine-minutes, under $0.01. The Global Dam Watch seed adds 78 MB, under $0.01 a month. The pilot COGs in the scratch prefix are deleted after the full run, and the full seed job skips `10N_100E`, done by the pilot.
+
+**Seed, all blocks.** Approved by the user on 3 December 2026 with the revised cost above. Submitted at 06:55 UTC as `water-2026-10-seed-202612030655`: 20 tasks, 648 blocks (1–172 a task), spot `e2-standard-4`, 50 GB disk, up to 3 retries a task. `10N_100E` is skipped, done by the pilot.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-202612030655 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+Seed result: the job ran 9 min 45 s on 20 spot machines, 06:56–07:06 UTC, every task succeeding first time. 648 records, 295 blocks with rows. 2,102,557 rows in 1,078,986,275 bytes, 2,869 s of query in all, peak 3.3 GB. By class: 874,133 canal, 734,216 reservoir, 362,035 basin, 127,159 `water/wastewater`, 5,014 `wastewater/sewage`. That is 3.1% of the `base/water` rows, against the 10–34% assumed, so the seed is a tenth of the estimate's bytes.
+
+**Sprouts, all blocks.** Submitted at 07:10 UTC as `water-2026-10-sprout-202612030710`, after every seed block had a record: 20 tasks, 648 blocks (26–76 a task), spot `e2-highmem-2`, 100 GB `pd-standard`, up to 3 retries a task.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-202612030710 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+`python water/batch.py collect` writes the VRTs and STAC files once every block has a record.
