@@ -63,11 +63,14 @@ def is_kept_pipeline(tags: dict | None) -> bool:
     return (tags or {}).get("substance") in SUBSTANCES
 
 
-def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str) -> str:
+def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_match: str | None = None,
+               match: bool = True) -> str:
     """Every kept dam and reservoir with its kind, source, value, card and geometry. Sources are table expressions.
 
     An OpenStreetMap dam near a Global Dam Watch dam is kept as a line, without a card of its own (it has gdw_id),
-    and lends its name to that dam's card.
+    and lends its name to that dam's card. `match=False` skips that match, which only the cards need.
+    An OpenStreetMap reservoir is dropped when it meets a reservoir of `gdw_match` (by default `gdw_reservoirs`):
+    a Batch block passes every Global Dam Watch reservoir its OpenStreetMap reservoirs reach, not only its own.
     """
     osm_dams = _dams["osm_dams"]
     osm_res = _dams["osm_reservoirs"]
@@ -94,10 +97,16 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str) -> st
             SELECT {o['name']} AS name, osm_id, source_tags, geometry FROM {infra}
             WHERE subtype = '{osm_dams['subtype']}' AND class IN ({quoted(osm_dams['classes'])})
         ),
-        od_match AS (
+        od_match AS ({f"""
             SELECT od.*, (SELECT gd.{g['gdw_id']} FROM gd WHERE ST_DWithin(gd.geometry, od.geometry, {MATCH_DEG})
                           ORDER BY ST_Distance(gd.geometry, od.geometry) LIMIT 1) AS matched
-            FROM od
+            FROM od""" if match else "SELECT od.*, NULL::INTEGER AS matched FROM od"}
+        ),
+        ow AS (
+            SELECT row_number() OVER () AS ow_row, * FROM {water} WHERE subtype = '{osm_res['subtype']}' AND class IN ({quoted(osm_res['classes'])})
+        ),
+        ow_met AS (
+            SELECT DISTINCT ow.ow_row FROM ow JOIN {gdw_match or gdw_reservoirs} gm ON ST_Intersects(gm.geometry, ow.geometry)
         ),
         osm_name AS (
             SELECT matched, min(name) AS name FROM od_match WHERE matched IS NOT NULL AND name IS NOT NULL GROUP BY 1
@@ -115,9 +124,7 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str) -> st
         FROM od_match
         UNION ALL BY NAME
         SELECT 'reservoir' AS kind, 'osm' AS source, {o['name']} AS name, NULL AS alt_name, {osm_cols}, NULL::INTEGER AS gdw_id, osm_id, geometry
-        FROM {water} w
-        WHERE subtype = '{osm_res['subtype']}' AND class IN ({quoted(osm_res['classes'])})
-          AND NOT EXISTS (SELECT 1 FROM gr WHERE ST_Intersects(gr.geometry, w.geometry))
+        FROM ow WHERE ow_row NOT IN (SELECT ow_row FROM ow_met)
     """
 
 
@@ -141,3 +148,18 @@ def works_query(infra: str, water: str) -> str:
 
 def value_sql(values: dict[str, int]) -> str:
     return "CASE kind " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in values.items()) + " END"
+
+
+def water_seed_where() -> str:
+    """The Overture base/water rows either sprout reads: reservoirs and basins, canals and wastewater."""
+    res = _dams["osm_reservoirs"]
+    parts = [f"(subtype = '{res['subtype']}' AND class IN ({quoted(res['classes'])}))"]
+    for kind, rule in KINDS.items():
+        if rule["theme"] != "water":
+            continue
+        subtypes = [s for s in rule.get("subtypes", [rule.get("subtype")]) if s]
+        if kind == "wastewater":
+            parts.append(f"(subtype IN ({quoted(subtypes)}) OR class IN ({quoted(rule['classes'])}))")
+        else:
+            parts.append(f"(subtype IN ({quoted(subtypes)}) AND class IN ({quoted(rule['classes'])}))")
+    return "(" + " OR ".join(parts) + ")"

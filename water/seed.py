@@ -6,6 +6,8 @@
   python water/seed.py basewater      every Overture base/water row in each window: data/water/basewater/<name>.parquet
   python water/seed.py gdw            Global Dam Watch barriers and reservoirs in each window: data/water/gdw/<name>-{barriers,reservoirs}.parquet
   python water/seed.py schema         rows by subtype, class and geometry type, and source_tags keys: data/water/schema-*.csv
+  python water/seed.py gdw-seed       the global Global Dam Watch seed: data/water/gdw-seed/{barriers,reservoirs}.parquet
+  python water/seed.py gdw-seed --upload    and copy it, with its record, to the recipe's seed path
 
 The Energy seed blocks are copied once to data/water/seed-blocks/ (gcloud storage cp). Overture land use and water are read from
 their public bucket, only the row groups whose bbox meets a window. Global Dam Watch v1.0 is unzipped in data/water/gdw/.
@@ -118,6 +120,68 @@ def gdw(names: dict[str, dict]) -> None:
             print(name, part, dest.stat().st_size)
 
 
+def block_query(source: str, block_bounds) -> str:
+    """The global water seed rows of one 10° block: the kept base/water rows whose bbox centre is in it, as roads."""
+    import rules  # water/rules.py
+
+    centre, order = roads_seed.centre_filter(block_bounds)
+    return f"""
+        {WINDOW_SELECT} FROM {source}
+        WHERE {bbox_where(block_bounds)} AND {centre} AND {rules.water_seed_where()}
+        ORDER BY {order}
+    """
+
+
+def write_block(con, source: str, block_bounds, dest: Path) -> dict:
+    """One block's water seed at dest, and its rows by subtype and class. No file when there is no row."""
+    started = time.perf_counter()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"COPY ({block_query(source, block_bounds)}) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
+    seconds = time.perf_counter() - started
+    by_class = con.execute(
+        f"SELECT subtype || '/' || class, count(*) FROM read_parquet('{dest}') GROUP BY 1 ORDER BY 1"
+    ).fetchall()
+    rows = int(sum(n for _, n in by_class))
+    stored = dest.stat().st_size
+    if rows == 0:
+        dest.unlink()
+        stored = 0
+    return {"rows": rows, "bytes": stored, "seconds": round(seconds, 1), "by_class": {k: int(v) for k, v in by_class}}
+
+
+GDW_PARTS = {"barriers": "GDW_barriers_v1_0", "reservoirs": "GDW_reservoirs_v1_0"}
+
+
+def gdw_seed(upload: bool) -> dict:
+    """Both Global Dam Watch layers whole, as GeoParquet with a double-precision `bbox`, for every sprout task."""
+    import rules  # water/rules.py
+
+    con = roads_seed.connect()
+    out = DATA / "gdw-seed"
+    out.mkdir(parents=True, exist_ok=True)
+    record = {"release": rules.DAMS["sources"]["gdw"]["release"], "parts": {}}
+    for part, layer in GDW_PARTS.items():
+        raw, dest = out / f"{part}-raw.parquet", out / f"{part}.parquet"
+        raw.unlink(missing_ok=True)
+        subprocess.run(["ogr2ogr", "-f", "Parquet", "-lco", "GEOMETRY_NAME=geometry", str(raw), str(GDW), layer], check=True)
+        con.execute(
+            f"COPY (SELECT * EXCLUDE (geometry, geometry_bbox), "
+            f"{{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)}} AS bbox, "
+            f"geometry FROM read_parquet('{raw}')) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)"
+        )
+        raw.unlink()
+        rows = con.execute(f"SELECT count(*) FROM read_parquet('{dest}')").fetchone()[0]
+        record["parts"][part] = {"rows": int(rows), "bytes": dest.stat().st_size}
+    record["written"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    (out / "record.json").write_text(json.dumps(record, indent=1) + "\n")
+    print(json.dumps(record))
+    if upload:
+        path = rules.DAMS["seed"]["gdw"]["path"]
+        for name in (*(f"{p}.parquet" for p in GDW_PARTS), "record.json"):
+            subprocess.run(["gcloud", "storage", "cp", str(out / name), path + name], check=True)
+    return record
+
+
 def schema(names: dict[str, dict]) -> None:
     con = roads_seed.connect()
     classes, tags = [], []
@@ -153,9 +217,14 @@ def schema(names: dict[str, dict]) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["infra", "landuse", "basewater", "gdw", "schema"])
+    p.add_argument("cmd", choices=["infra", "landuse", "basewater", "gdw", "schema", "gdw-seed"])
     p.add_argument("--force", action="store_true")
+    p.add_argument("--upload", action="store_true")
     args = p.parse_args()
+    if args.cmd == "gdw-seed":
+        sys.path.append(str(HERE))
+        gdw_seed(args.upload)
+        return
     names = windows()
     if args.cmd in ("landuse", "basewater"):
         overture({"landuse": "land_use", "basewater": "water"}[args.cmd], args.cmd, names, args.force)
