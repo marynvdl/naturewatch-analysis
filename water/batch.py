@@ -4,14 +4,18 @@
 The 648 blocks of 10° are split into at most 20 runs of similar weight, one Batch task each, as roads and energy.
 Each block writes its output, then a JSON record, so a rerun skips finished blocks. One sprout task writes both
 sprouts, so each seed block is read once. The Global Dam Watch seed is written on the laptop (water/seed.py gdw-seed).
-The paths are dams-2026-10-v2's (task 03b): the seed adds the water polygons, ponds and lakes an OpenStreetMap dam
-touches, reading the Energy seed's dams of each block and its neighbours. Version 1 is kept as published.
+The paths are dams-2026-10-v3's (task 03c): the seed adds the water polygons, ponds and lakes an OpenStreetMap dam
+touches, reading the Energy seed's dams of each block and its neighbours (task 03b), and those named as a dam,
+reservoir or pond (task 03c). Versions 1 and 2 are kept as published.
 
   python water/batch.py submit seed --pilot 10N_100E             print the pilot job, submit nothing
   python water/batch.py submit seed --pilot 10N_100E --approved  submit it
   python water/batch.py submit seed --approved                   every block
   python water/batch.py submit sprout --approved                 every block, after every seed block has a record
   python water/batch.py submit sprout --layers dams --approved   only the dams sprout (task 03b); water-works v1 is kept
+  python water/batch.py lakes [--upload]                         the Global Dam Watch reservoirs drawn as lakes, from
+                                                                 the local water seed (data/water/seed-v3, else
+                                                                 seed-v2: their tagged reservoirs are the same)
   python water/batch.py collect [--layers dams]                  the VRTs and STAC files, after every sprout block
   python water/batch.py records seed|sprout [--pilot] [--layers dams]   totals from the records written so far
   python water/batch.py submit tiles --pilot 10N_100E,30S_030E [--approved]   those blocks' archive, to scratch
@@ -29,6 +33,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -198,15 +203,37 @@ def needed(found: list[tuple[str, dict]], infra: bool) -> list[tuple[str, dict]]
     return [(name, r) for name, r in found if (infra_rows(r) if infra else r.get("rows"))]
 
 
+LAKES_PATH = gcs.gs_join(WATER["seed"]["path"], "natural-lakes.parquet")
+LOCAL_LAKES = DATA / "natural-lakes.parquet"
+
+
 def fetch_gdw(work: Path) -> dict[str, str]:
+    """The Global Dam Watch seed and the natural lakes list beside the water seed, as local files."""
     out = {}
-    for part in GDW_PARTS:
+    for part, remote in [(p, gcs.gs_join(GDW_PATH, f"{p}.parquet")) for p in GDW_PARTS] + [("lakes", LAKES_PATH)]:
         local = work / "gdw" / f"{part}.parquet"
         local.parent.mkdir(parents=True, exist_ok=True)
         if not local.exists():
-            gcs.vsi_copy(gcs.gs_to_vsi(gcs.gs_join(GDW_PATH, f"{part}.parquet")), str(local))
+            gcs.vsi_copy(gcs.gs_to_vsi(remote), str(local))
         out[part] = str(local)
     return out
+
+
+def command_lakes(upload: bool) -> None:
+    """Write the natural lakes list from the local Global Dam Watch seed and water seed, and upload it if asked."""
+    import duckdb
+
+    seed_dir = next(d for d in (DATA / "seed-v3", DATA / "seed-v2") if d.exists())
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    sql = rules.natural_lakes_query(f"read_parquet('{DATA / 'gdw-seed' / 'reservoirs.parquet'}')",
+                                    f"read_parquet('{seed_dir}/*.parquet')")
+    con.execute(f"COPY ({sql} ORDER BY 1) TO '{LOCAL_LAKES}' (FORMAT parquet)")
+    rows = con.execute(f"SELECT count(*) FROM '{LOCAL_LAKES}'").fetchone()[0]
+    print(json.dumps({"lakes": rows, "seed": seed_dir.name, "file": str(LOCAL_LAKES)}))
+    if upload:
+        subprocess.run(["gcloud", "storage", "cp", str(LOCAL_LAKES), LAKES_PATH], check=True)
+        print(f"uploaded {LAKES_PATH}")
 
 
 def run_sprout(plan: dict, work: Path, pilot: bool) -> None:
@@ -518,7 +545,8 @@ def gdw_uploaded() -> bool:
     import subprocess
 
     listed = subprocess.run(["gcloud", "storage", "ls", GDW_PATH], capture_output=True, text=True).stdout
-    return all(gcs.gs_join(GDW_PATH, f"{p}.parquet") in listed.split() for p in GDW_PARTS)
+    lakes = subprocess.run(["gcloud", "storage", "ls", LAKES_PATH], capture_output=True, text=True).returncode == 0
+    return lakes and all(gcs.gs_join(GDW_PATH, f"{p}.parquet") in listed.split() for p in GDW_PARTS)
 
 
 def published(path: str) -> bool:
@@ -571,9 +599,10 @@ def command_submit(kind: str, pilot: str | None, approved: bool, layers: list[st
         print("not submitted: pass --approved once the cost is approved")
         return
     if kind == "sprout" and not gdw_uploaded():
-        raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}: run python water/seed.py gdw-seed --upload")
+        raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}, or no {LAKES_PATH}: run python water/seed.py "
+                         f"gdw-seed --upload and python water/batch.py lakes --upload")
     if kind == "tiles" and not gdw_uploaded():
-        raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}")
+        raise SystemExit(f"no Global Dam Watch seed at {GDW_PATH}, or no {LAKES_PATH}")
     for relative in dict.fromkeys(TILE_CODE_FILES if kind == "tiles" else CODE_FILES):
         gcs.upload_with_gcloud(ROOT / relative, prefix + "code/" + relative)
     for relative, local in copies.items():
@@ -587,7 +616,8 @@ def command_submit(kind: str, pilot: str | None, approved: bool, layers: list[st
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "run-tiles", "collect", "records"))
+    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "run-tiles", "collect", "records", "lakes"))
+    parser.add_argument("--upload", action="store_true", help="with lakes, copy the list beside the water seed")
     parser.add_argument("kind", nargs="?", choices=("seed", "sprout", "tiles"))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
@@ -612,6 +642,8 @@ def main() -> None:
         run_sprout(json.loads(args.plan.read_text()), args.work, args.pilot_run)
     elif args.command == "collect":
         command_collect(layers or list(RECIPES))
+    elif args.command == "lakes":
+        command_lakes(args.upload)
     else:
         records = seed_records() if args.kind == "seed" else sprout_records(args.pilot is not None)
         print(json.dumps(totals(args.kind or "seed", records.values(), layers or list(RECIPES)), indent=1))

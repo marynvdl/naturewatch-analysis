@@ -159,7 +159,8 @@ def test_low_zoom_features_carry_little_and_matched_osm_dams_have_no_dot(con, tm
     dots = [f for f in out if f["tippecanoe"]["layer"] == "dams" and f["geometry"]["type"] == "Point"
             and f["tippecanoe"]["maxzoom"] == tiles.POINT_MAX_ZOOM]
     # Gariep has a Global Dam Watch reservoir, so its dot carries only `source` and its card is on the reservoir.
-    assert sorted((f["properties"].get("name") or "", f["tippecanoe"]["minzoom"]) for f in dots) == [("", 2), ("", 2), ("", 7)]
+    # The unnamed OpenStreetMap wall borrows the name of the Farm dam water it touches.
+    assert sorted((f["properties"].get("name") or "", f["tippecanoe"]["minzoom"]) for f in dots) == [("", 2), ("", 2), ("Farm dam", 7)]
     assert not [f for f in out if f["properties"].get("gdw_id") == 1 and f["tippecanoe"]["layer"] == "dams"
                 and f["properties"]["source"] == "gdw"]
     card = [f["properties"] for f in out if f["tippecanoe"]["layer"] == "reservoirs" and f["properties"].get("gdw_id") == 1]
@@ -278,8 +279,8 @@ def test_the_water_batch_plan_and_records(monkeypatch):
     assert len(plan["groups"]) <= batch.TASKS and sum(map(len, plan["groups"])) == 648
     assert batch.sprout_object("water-works", "10N_100E", "tif").endswith("sprouts/water-works/2026-10/v1/blocks/10N_100E.tif")
     assert "/scratch/water/pilot/dams/" in batch.record_object("10N_100E", pilot=True)
-    assert batch.rb.seed_object(batch.WATER, "10N_100E", "json").endswith("seeds/water/overture/2026-10-21.0/v2/10N_100E.json")
-    assert batch.sprout_object("dams", "10N_100E", "tif").endswith("sprouts/dams/2026-10/v2/blocks/10N_100E.tif")
+    assert batch.rb.seed_object(batch.WATER, "10N_100E", "json").endswith("seeds/water/overture/2026-10-21.0/v3/10N_100E.json")
+    assert batch.sprout_object("dams", "10N_100E", "tif").endswith("sprouts/dams/2026-10/v3/blocks/10N_100E.tif")
     assert batch.make_plan("sprout", "30S_030E", ["dams"])["layers"] == ["dams"]
     assert batch.plan_layers({"groups": []}) == ["dams", "water-works"]
     found = [("A", {"rows": 5, "by_subtype": {"power": 5}}), ("B", {"rows": 3, "by_subtype": {"utility": 1}})]
@@ -350,7 +351,7 @@ def test_the_tiles_plan_and_archive_metadata(monkeypatch):
     batch = load("batch")
     assert batch.tiles_plan("10N_100E,30S_030E") == {"kind": "tiles", "blocks": ["10N_100E", "30S_030E"], "pilot": True}
     assert batch.tiles_dest(batch.tiles_plan("10N_100E,30S_030E")).endswith("scratch/water/tiles/pilot/water-10N_100E-30S_030E.pmtiles")
-    assert batch.tiles_dest({"pilot": False, "blocks": []}) == "gs://nature-watch-tiles/water/2026-10/v2/water.pmtiles"
+    assert batch.tiles_dest({"pilot": False, "blocks": []}) == "gs://nature-watch-tiles/water/2026-10/v3/water.pmtiles"
     monkeypatch.setattr(batch, "seed_records", lambda: {"0N_000E": {"rows": 3}})
     monkeypatch.setattr(batch, "infra_records", lambda: {"10N_010E": {"by_subtype": {"power": 4}}, "20N_020E": {"by_subtype": {"utility": 1}}})
     monkeypatch.setattr(batch, "gdw_home_blocks", lambda: {"30N_030E"})
@@ -464,3 +465,119 @@ def test_each_gdw_card_is_drawn_once_on_its_reservoir_its_nearest_wall_or_its_po
     dots = sorted((f["properties"].get("name", ""), f["tippecanoe"]["minzoom"]) for f in features
                   if f["tippecanoe"]["layer"] == "dams" and f["tippecanoe"]["maxzoom"] == tiles.POINT_MAX_ZOOM)
     assert dots == [("", 2), ("Far wall", 2), ("Lone", 2)]  # dam 3 is a dot with only its source; walls have none
+
+
+def named_tables(con):
+    """An OpenStreetMap dam at 30°E 0°S. Away from it: a pond named as a dam, a waterhole, a 120 km² étang and a
+    small one, and a named dam inside a Global Dam Watch reservoir. Touching the dam: an unnamed pond."""
+    con.execute("""
+        CREATE TABLE n_infra AS SELECT 'water' AS subtype, 'dam' AS class, NULL::VARCHAR AS name, 'w1' AS osm_id,
+            MAP {'a': 'b'} AS source_tags, ST_GeomFromText('LINESTRING(30 0, 30.003 0)') AS geometry;
+        CREATE TABLE n_water AS SELECT id, subtype, class, name, osm_id, MAP {'a': 'b'} AS source_tags, ST_GeomFromText(wkt) AS geometry
+        FROM (VALUES
+            ('a', 'water', 'water', 'Makhohlola Dam', 'w2', 'POLYGON((31 0, 31.001 0, 31.001 0.001, 31 0))'),
+            ('b', 'water', 'water', 'Zambhala Waterhole', 'w3', 'POLYGON((32 0, 32.001 0, 32.001 0.001, 32 0))'),
+            ('c', 'lake', 'lake', 'Étang de Berre', 'w4', 'POLYGON((33 0, 33.1 0, 33.1 0.1, 33 0.1, 33 0))'),
+            ('d', 'pond', 'pond', 'Étang Minet', 'w5', 'POLYGON((34 0, 34.001 0, 34.001 0.001, 34 0))'),
+            ('e', 'water', 'water', 'Inside Dam', 'w6', 'POLYGON((35 0, 35.001 0, 35.001 0.001, 35 0))'),
+            ('f', 'pond', 'pond', NULL, 'w7', 'POLYGON((30 0.00005, 30.001 0.00005, 30.001 0.001, 30 0.00005))'),
+            ('g', 'water', 'water', 'Beaver Dam Lake', 'w8', 'POLYGON((36 0, 36.001 0, 36.001 0.001, 36 0))')
+        ) t(id, subtype, class, name, osm_id, wkt);
+        CREATE TABLE n_gdw_dams AS SELECT 7 AS GDW_ID, '' AS DAM_NAME, '' AS RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM,
+            -99 AS DAM_HGT_M, -99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE,
+            ST_Point(35.0005, 0.0002) AS geometry;
+        CREATE TABLE n_gdw_res AS SELECT * EXCLUDE (geometry),
+            ST_GeomFromText('POLYGON((34.999 -0.001, 35.002 -0.001, 35.002 0.002, 34.999 0.002, 34.999 -0.001))') AS geometry FROM n_gdw_dams;
+    """)
+
+
+def test_water_named_as_a_dam_is_a_reservoir_without_a_wall_and_a_waterhole_is_not(con):
+    named_tables(con)
+    rows = con.execute(f"SELECT osm_id, name FROM ({rules.dams_query('n_infra', 'n_water', 'n_gdw_dams', 'n_gdw_res')}) "
+                       f"WHERE kind = 'reservoir' AND source = 'osm' ORDER BY 1").fetchall()
+    # w2 is named a dam, w5 is a small étang, w7 touches the wall. w3 is a waterhole, w4 an étang over 10 km², w6
+    # meets the Global Dam Watch reservoir, and w8 is a beaver dam.
+    assert [r[0] for r in rows] == ["w2", "w5", "w7"]
+    gdw = con.execute(f"SELECT name FROM ({rules.dams_query('n_infra', 'n_water', 'n_gdw_dams', 'n_gdw_res')}) "
+                      f"WHERE source = 'gdw' AND kind = 'reservoir'").fetchall()
+    assert gdw == [("Inside Dam",)]  # the unnamed Global Dam Watch reservoir borrows the name of the water it meets
+
+
+def test_names_are_borrowed_between_a_wall_and_its_water(con):
+    con.execute("""
+        CREATE TABLE b_infra AS SELECT * FROM (VALUES
+            ('water', 'dam', NULL, 'w1', ST_GeomFromText('LINESTRING(30 0, 30.003 0)')),
+            ('water', 'dam', 'Named Wall', 'w2', ST_GeomFromText('LINESTRING(31 0, 31.003 0)')),
+            ('water', 'dam', NULL, 'w3', ST_GeomFromText('LINESTRING(32 0, 32.003 0)'))
+        ) t(subtype, class, name, osm_id, geometry);
+        CREATE OR REPLACE TABLE b_infra AS SELECT subtype, class, name, osm_id, MAP {'a': 'b'} AS source_tags, geometry FROM b_infra;
+        CREATE TABLE b_water AS SELECT id, subtype, class, name, osm_id, MAP {'a': 'b'} AS source_tags, ST_GeomFromText(wkt) AS geometry
+        FROM (VALUES
+            ('a', 'reservoir', 'reservoir', 'Big Water', 'w4', 'POLYGON((30 0.00005, 30.002 0.00005, 30.002 0.002, 30 0.00005))'),
+            ('b', 'reservoir', 'reservoir', 'Small Water', 'w5', 'POLYGON((30 -0.00005, 30.001 -0.00005, 30.001 -0.001, 30 -0.00005))'),
+            ('c', 'reservoir', 'reservoir', NULL, 'w6', 'POLYGON((31 0.00005, 31.001 0.00005, 31.001 0.001, 31 0.00005))'),
+            ('d', 'reservoir', 'reservoir', 'Behind Three', 'w7', 'POLYGON((32 0.00005, 32.001 0.00005, 32.001 0.001, 32 0.00005))')
+        ) t(id, subtype, class, name, osm_id, wkt);
+        CREATE TABLE b_gdw_dams AS SELECT 9 AS GDW_ID, '' AS DAM_NAME, '' AS RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM,
+            -99 AS DAM_HGT_M, -99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE,
+            ST_Point(32.0015, -0.001) AS geometry;
+        CREATE TABLE b_gdw_res AS SELECT * FROM b_gdw_dams WHERE false;
+    """)
+    rows = dict(((r[0], r[1], r[2]), r[3]) for r in con.execute(
+        f"SELECT kind, source, coalesce(osm_id, ''), name FROM ({rules.dams_query('b_infra', 'b_water', 'b_gdw_dams', 'b_gdw_res')})").fetchall())
+    assert rows[("dam", "osm", "w1")] == "Big Water"  # the larger of the two named waters it touches
+    assert rows[("reservoir", "osm", "w6")] == "Named Wall"  # the unnamed water takes its wall's name
+    # Global Dam Watch dam 9 has no name and no reservoir: its card is on wall w3, named from the water behind it.
+    assert rows[("dam", "gdw", "w3")] == "Behind Three"
+
+
+def test_a_natural_lake_a_dam_controls_is_drawn_as_a_lake(con):
+    con.execute("""
+        CREATE TABLE l_res AS SELECT * FROM (VALUES
+            (1, 'Lake Victoria', 'Owen Falls', 'Yes', 'POLYGON((30 0, 31 0, 31 1, 30 1, 30 0))'),
+            (2, 'Pedder', 'Serpentine', 'Yes', 'POLYGON((32 0, 33 0, 33 1, 32 1, 32 0))'),
+            (3, 'Notigi Reservoir', 'Notigi Control Structure', 'Yes', 'POLYGON((34 0, 35 0, 35 1, 34 1, 34 0))'),
+            (4, 'Kariba', 'Kariba', '', 'POLYGON((36 0, 37 0, 37 1, 36 1, 36 0))')
+        ) t(GDW_ID, RES_NAME, DAM_NAME, LAKE_CTRL, wkt);
+        CREATE OR REPLACE TABLE l_res AS SELECT * EXCLUDE (wkt), '' AS ALT_NAME, ST_GeomFromText(wkt) AS geometry FROM l_res;
+        CREATE TABLE l_water AS SELECT 'reservoir' AS subtype, 'reservoir' AS class,
+            ST_GeomFromText('POLYGON((32 0, 33 0, 33 0.8, 32 0.8, 32 0))') AS geometry;
+    """)
+    lakes = con.execute(f"SELECT GDW_ID FROM ({rules.natural_lakes_query('l_res', 'l_water')})").fetchall()
+    # Pedder is mostly tagged as a reservoir, Notigi is named one, and Kariba's dam does not control a lake.
+    assert lakes == [(1,)]
+    con.execute("""
+        CREATE TABLE l_dams AS SELECT GDW_ID, DAM_NAME, RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM, -99 AS DAM_HGT_M,
+            -99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE, ST_Centroid(geometry) AS geometry
+        FROM l_res WHERE GDW_ID = 1;
+        CREATE TABLE l_gres AS SELECT GDW_ID, DAM_NAME, RES_NAME, '' AS RIVER, '' AS COUNTRY, -99 AS YEAR_DAM, -99 AS DAM_HGT_M,
+            -99 AS DAM_LEN_M, 1.0 AS AREA_SKM, -99.0 AS CAP_MCM, -99.0 AS POWER_MW, '' AS MAIN_USE, geometry FROM l_res WHERE GDW_ID = 1;
+        CREATE TABLE l_infra AS SELECT 'water' AS subtype, 'dam' AS class, NULL::VARCHAR AS name, 'w1' AS osm_id,
+            MAP {'a': 'b'} AS source_tags, ST_GeomFromText('LINESTRING(40 0, 40.1 0)') AS geometry WHERE false;
+        CREATE TABLE l_osm AS SELECT 'x' AS id, 'water' AS subtype, 'water' AS class, 'Victoria part' AS name, 'w9' AS osm_id,
+            MAP {'a': 'b'} AS source_tags, ST_GeomFromText('POLYGON((30.1 0.1, 30.2 0.1, 30.2 0.2, 30.1 0.1))') AS geometry;
+    """)
+    out = con.execute(f"SELECT kind, source, shown FROM ({rules.dams_query('l_infra', 'l_osm', 'l_dams', 'l_gres', natural_lakes='(SELECT 1 AS GDW_ID)', touch=False)}) "
+                      "ORDER BY ALL").fetchall()
+    # No Global Dam Watch reservoir is written; Owen Falls keeps its card on its point; the OpenStreetMap water that
+    # meets the lake is still dropped.
+    assert out == [("dam", "gdw", "point")]
+
+
+def test_the_seed_keeps_water_named_as_a_dam_that_no_dam_touches(con, tmp_path):
+    seed = load("seed")
+    con.execute("""
+        CREATE TABLE overture AS SELECT * FROM (VALUES
+            ('a', 'water', 'water', 'Makhohlola Dam', 'POLYGON((5 5, 5.001 5, 5.001 5.001, 5 5))'),
+            ('b', 'water', 'water', 'Zambhala Waterhole', 'POLYGON((6 5, 6.001 5, 6.001 5.001, 6 5))'),
+            ('c', 'pond', 'pond', 'Nový rybník', 'POLYGON((7 5, 7.001 5, 7.001 5.001, 7 5))')
+        ) t(id, subtype, class, name, wkt)
+    """)
+    source = """(SELECT id, subtype, class, {'primary': name} AS names,
+                 [{'dataset': 'OpenStreetMap', 'record_id': 'w' || id || '@3'}] AS sources, MAP {'a': 'b'} AS source_tags,
+                 {'xmin': ST_XMin(g), 'ymin': ST_YMin(g), 'xmax': ST_XMax(g), 'ymax': ST_YMax(g)} AS bbox, g AS geometry
+                 FROM (SELECT *, ST_GeomFromText(wkt) AS g FROM overture))"""
+    con.execute("CREATE TABLE block_dams AS SELECT ST_GeomFromText('LINESTRING(1 1, 1.01 1)') AS geometry")
+    record = seed.write_block(con, source, (0, 0, 10, 10), tmp_path / "0N_000E.parquet", "block_dams")
+    kept = con.execute(f"SELECT id FROM read_parquet('{tmp_path}/0N_000E.parquet') ORDER BY 1").fetchall()
+    assert kept == [("a",), ("c",)] and record["named_rows"] == 2

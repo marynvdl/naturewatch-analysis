@@ -124,7 +124,8 @@ def block_query(source: str, block_bounds, dams: str | None = None) -> str:
     """The global water seed rows of one 10° block: the kept base/water rows whose bbox centre is in it, as roads.
 
     With `dams`, a table of OpenStreetMap dam geometries, the water polygons, ponds and lakes that a dam touches are
-    kept too (version 2). The dams should be those of the block and its neighbours, since a row may reach past it.
+    kept too (version 2), and those named as a dam, reservoir or pond (version 3), touched or not. The dams should be
+    those of the block and its neighbours, since a row may reach past it.
     """
     import rules  # water/rules.py
 
@@ -145,13 +146,14 @@ def block_query(source: str, block_bounds, dams: str | None = None) -> str:
             SELECT DISTINCT r.id FROM rows r JOIN {dams} d ON ST_DWithin(r.geometry, d.geometry, {rules.TOUCH_DEG})
             WHERE r.touchable
         )
-        SELECT * EXCLUDE (touchable) FROM rows WHERE NOT touchable OR id IN (SELECT id FROM touched)
+        SELECT * EXCLUDE (touchable) FROM rows WHERE NOT touchable OR id IN (SELECT id FROM touched) OR {rules.name_listed()}
         ORDER BY {order}
     """
 
 
 def touched_rows(by_class: dict[str, int]) -> int:
-    """The seed rows a dam touches: the water polygons, ponds and lakes, which version 1 did not keep."""
+    """The seed rows a dam touches or that are named as a dam, reservoir or pond: the water polygons, ponds and
+    lakes, which version 1 did not keep."""
     import rules  # water/rules.py
 
     return sum(by_class.get(f"{s}/{c}", 0) for s, c in rules.TOUCHED_KINDS)
@@ -172,8 +174,15 @@ def write_block(con, source: str, block_bounds, dest: Path, dams: str | None = N
         dest.unlink()
         stored = 0
     by_class = {k: int(v) for k, v in by_class}
-    return {"rows": rows, "bytes": stored, "seconds": round(seconds, 1), "by_class": by_class,
-            "touched_rows": touched_rows(by_class)}
+    record = {"rows": rows, "bytes": stored, "seconds": round(seconds, 1), "by_class": by_class,
+              "touched_rows": touched_rows(by_class)}
+    if dams is not None and stored:
+        import rules  # water/rules.py
+
+        record["named_rows"] = int(con.execute(
+            f"SELECT count(*) FROM read_parquet('{dest}') WHERE {rules.touchable_where()} AND {rules.name_listed()}"
+        ).fetchone()[0])
+    return record
 
 
 GDW_PARTS = {"barriers": "GDW_barriers_v1_0", "reservoirs": "GDW_reservoirs_v1_0"}

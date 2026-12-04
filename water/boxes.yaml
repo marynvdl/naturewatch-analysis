@@ -3,4 +3,5 @@
 # check: small boxes inside the windows for the imagery check.
 boxes:
   - {name: orange, kind: window, bounds: [24.5, -31.0, 26.5, -29.0], label: "Orange River: Gariep and Vanderkloof dams, irrigation canals and Karoo farm dams"}
+  - {name: kruger, kind: window, bounds: [30.85, -25.55, 32.05, -22.3], label: "Kruger National Park: park dams mapped only as water (task 03c)"}
   - {name: laos, kind: window, bounds: [103.5, 17.3, 105.5, 19.3], label: "Laos: Nam Theun 2, Nam Gnouang, Nam Ngiep I and Nam Theun I"}

@@ -171,13 +171,15 @@ def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[s
                     f"WHERE ({centre}) OR {meets((west, south, east, north), pad)})",
         "gdw_reservoirs": f"(SELECT *, ({centre}) AS home FROM read_parquet('{gdw['reservoirs']}') WHERE ({centre}){res_where})",
         "gdw_reservoir_ids": f"(SELECT {rules.GDW_CARD['gdw_id']} FROM read_parquet('{gdw['reservoirs']}'))",
+        **({"natural_lakes": f"read_parquet('{gdw['lakes']}')"} if gdw.get("lakes") else {}),
     }
 
 
 def write_block_features(con, sources: dict[str, str], dams: Path, works: Path) -> dict[str, int]:
     """The block's home dams and works rows, with their cards, as Parquet. Returns rows by layer."""
     dams_sql = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"], home=True,
-                                touch=False, gdw_reservoir_ids=sources.get("gdw_reservoir_ids"))
+                                touch=False, gdw_reservoir_ids=sources.get("gdw_reservoir_ids"),
+                                natural_lakes=sources.get("natural_lakes"))
     works_sql = rules.works_query(sources["infra"], sources["water"], home=True)
     out = {}
     for name, sql, dest in (("dams", dams_sql, dams), ("works", works_sql, works)):

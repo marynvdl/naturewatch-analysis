@@ -392,3 +392,184 @@ Every tile is under Tippecanoe's 500 KB limit.
 | Tiles `water-2026-10-tiles-202612031759`, spot `e2-standard-8` | 0.60 | about $0.09, plus about $0.01 of disk |
 
 The total is about $0.55. The scratch under `gs://nature-watch-bucket/scratch/water/` (the job code, the pilot sprout and archive, and the tiles record) is deleted, and no job or machine is left running. The estimate was $0.30–0.60, and the first sprout was the only extra run. The new objects hold about 2.6 GB: the seed 1.30 GB, the sprout 0.58 GB and the archive 0.74 GB. That costs about $0.05 a month.
+
+
+## Task 03c runs (4 December 2026)
+
+Task 03c adds water named as a dam or reservoir, natural lakes drawn as lakes, and borrowed names. Its rules are in `cookbook/recipes/dams-2026-10-v3.yaml`.
+
+**Word count (laptop).** `python water/words.py read` read only the id, subtype, class, primary name and bbox columns of Overture `base/water` `2026-10-21.0` from its public bucket. It found 693,222 named `water/water`, `pond` and `lake` rows in 506 s and wrote a 26.8 MB file, at no charge. `python water/words.py count` matched each word on its own. Rows a dam already touches are those the v2 seed holds. The area is the bbox area, an upper bound. Pond words are counted up to 10 km².
+
+| Word | List | Rows | Not touched by a dam | Their bbox km² | Examples |
+| --- | --- | --- | --- | --- | --- |
+| étang* | pond words | 12,928 | 12,525 | 1,555 | Étang de Bellanoiset, Étangs des Baraques, Étang Minet |
+| *teich* | pond words | 11,278 | 11,098 | 415 | Schwanenteich, Oberer Teich, Schafteich |
+| tank | reservoir words | 9,752 | 9,558 | 382 | Karadiyankulam Tank, Mays Tank, Hanging Tank |
+| rybník* | pond words | 5,071 | 4,987 | 470 | Nový rybník, Horní rybářský rybník, Horní rybník |
+| reservoir* | reservoir words | 4,283 | 3,243 | 4,017 | Rough Creek Reservoir, Oknoname 107010 Reservoir, Wild Bill Number Ten Reservoir |
+| пруд* | pond words | 3,260 | 3,008 | 862 | Григоровский пруд, Пруд, Бибиковский пруд |
+| dam | reservoir words | 2,558 | 2,112 | 620 | Black Flats Dam, Maroela Dam, Keiser Dam |
+| 水库 | reservoir parts | 2,645 | 983 | 4,552 | 枣儿湾水库, 夏家水库, 潼溪水库 |
+| açude* | reservoir words | 1,001 | 912 | 386 | Açude Maria Leite, Açude, Açude para gado |
+| wewa | reservoir words | 715 | 685 | 205 | Lewgolla Wewa, Sirisarawaththa Wewa, Wewa |
+| ставок | pond words | 694 | 617 | 144 | Дідорівка ставок, Пуківський ставок, Середній ставок |
+| mill pond* | reservoir words | 525 | 432 | 54 | Mill pond, Delano Mill Pond, Mill Pond |
+| 저수지 | reservoir parts | 437 | 426 | 108 | 용두암저수지, 호국저수지, 시곡저수지 |
+| став | pond words | 357 | 295 | 105 | Кам'янецький став, Майорський став, Холодецький став |
+| gölet* | reservoir words | 550 | 289 | 30 | Karaağaçlar Göleti, Taşlı Göleti, Yukarı Çavundur Göleti |
+| tanks | reservoir words | 268 | 256 | 1 | Twin Tanks, Carr Tanks, Windy Tanks |
+| represa* | reservoir words | 303 | 190 | 4,293 | Represa do Couto, Represa de Oxidación, represa local |
+| zbiornik* | reservoir words | 189 | 181 | 18 | zbiornik p.poż., Zbiornik, Zbiornik przeciwpożarowy OSP Uwieliny |
+| presa* | reservoir words | 288 | 180 | 428 | Presa Cuauhtemoc, La Presa del Pozo, Presa los carros |
+| nádrž* | reservoir words | 208 | 172 | 6 | Požiarna nádrž Kamenný potok, vodná nádrž Levkuška, Požiarná vodná nádrž Dolina |
+| embalse* | reservoir words | 395 | 162 | 1,109 | Embalse Mamito, Embalse Cono das Trompas, Embalse La Joya |
+| embung | reservoir words | 140 | 130 | 2 | Embung A ITERA, Embung Pulu Warung, Embung |
+| водохранилищ* | reservoir words | 149 | 114 | 1,124 | Нижне-Тагильское водохранилище, Рузинское водохранилище, Сысойское водохранилище №9 |
+| barrage* | reservoir words | 213 | 113 | 1,649 | Barragem Tocão, Barragem Cana Brava, Barragem de Cima |
+| millpond* | reservoir words | 158 | 102 | 26 | Premium Millpond, Abells Millpond, Wrights Millpond |
+| réservoir* | reservoir words | 96 | 88 | 24 | Réservoir Gouin, Réservoir Gouin, Réservoir Baskatong |
+| speicher* | reservoir words | 92 | 82 | 22 | Speicher Fischkalter, Speicher Rottenbach (verlandet), Speicher |
+| яз | reservoir words | 109 | 78 | 63 | яз. Ошане, яз. Света, яз. Тотлебенов вал |
+| سد | reservoir words | 155 | 69 | 147 | سد النبك, سد قره‌قشون, سد قجور |
+| barragem | reservoir words | 119 | 68 | 1,519 | Barragem Tocão, Barragem Cana Brava, Barragem de Cima |
+| stausee* | reservoir words | 91 | 54 | 19 | Stausee Rehnenmühle, Stausee Oberwald, Stausee Döllstedt |
+| อ่างเก็บน้ำ | reservoir parts | 61 | 50 | 83 | อ่างเก็บน้ำห้วยวังนอง, อ่างเก็บน้ำคลองมดแดง, อ่างเก็บน้ำห้วยขี้หนู |
+| ダム | reservoir parts | 73 | 47 | 7 | 鉱滓ダム, 城端ダム湖, 鉱滓ダム」 |
+| retenue* | reservoir words | 58 | 44 | 7 | Bassin de Retenue du Parc, Retenue de Pincemaille, Retenue de Baussaine |
+| водосховищ* | reservoir words | 59 | 43 | 187 | Водосховище, Карлівське водосховище, Макіївське резервне водосховище (Ясиновське) |
+| waduk | reservoir words | 52 | 41 | 24 | Waduk, Waduk Grogol, Waduk Ngradin |
+
+Fewer than 40 each: 貯水池 (29), язовир* (22), jagüey* (19), serbatoio (17), talsperre* (15), přehrad* (14), tározó* (11), tranque (11), tekojärvi (10), bwawa (9), bendungan (8), baraj (7), staubecken (6), đập (6), barajı (5), 水庫 (5), invaso (4), barajul (3), diga (3), akumulacij* (1), 댐 (1). None: hồ chứa, stuwmeer*, empangan, tranques, जलाशय, बांध, ອ່າງເກັບນ້ຳ.
+
+All lists together match 59,355 rows. 53,498 of them no dam touches, with at most 23,251 km² of bbox, before those meeting a Global Dam Watch reservoir are dropped. Of the 57 untouched matches over 40 km², 55 are reservoirs, such as Srisailam, Água Vermelha, Curuá-Una and 江垭水库. The other two are natural lakes: Muskrat Dam Lake, named after a place in Ontario, and Beaver Dam Lake. Three changes followed from this:
+- `not_words` (beaver dam, beaverdam, muskrat dam, 66 names) are cut out of a name before it is matched, so "Beaver Dam Reservoir" still matches.
+- `baraj*` became baraj, barajı and barajul, since it matched "Laguna Barajas".
+- `tranque*` became tranque and tranques, since it matched "Laguna Tranqueral".
+
+No word was dropped. Fire ponds (zbiornik p.poż., požární nádrž) and water tanks (serbatoio) are artificial storage too, as OpenStreetMap tags them, and together they hold under 20 km². Oxidation ponds named "represa" are artificial, and there are few of them.
+
+`spaarbekken*` was added after the count on the user's request (4 December 2026). "lake" and "meer" were left out. A dam touches 4.8% of the 108,992 names with "lake" and 1.3% of the 316 with "meer", against 17.4% for "dam" and 2.8% for all named water. "lake" would bring back Lake Superior and Lake Victoria, and "meer" adds mostly natural peat lakes and sand pits.
+
+**Natural lakes (laptop).** `python water/batch.py lakes` reads the Global Dam Watch seed and the local water seed (`data/water/seed-v2`, whose tagged reservoirs equal v3's). It writes `data/water/natural-lakes.parquet`: 148 of the 171 `LAKE_CTRL = Yes` reservoirs, 208,190 km², among them Lake Victoria, Baikal, Lake Winnipeg, Ontario, Onega, Vänern, Saimaa and the IJsselmeer. The other 23 stay reservoirs:
+- because OpenStreetMap tags at least half their area as a reservoir, for example Manicouagan, Tharthar, Kovdozero, Lake Pedder, Blåsjø, Satpara and a dozen Norwegian and Chinese lakes;
+- or because their reservoir name says so: Notigi Reservoir and Garden Lake Reservoir.
+
+The first version also tested the dam names. It kept 18 lakes, among them Onega ("Upper Svir Dam") and Lac Saint-Jean, because nearly every dam name says dam. Only `RES_NAME` is tested now.
+
+**Laptop check (4 December 2026).** A Kruger window (30.85–32.05°E, 25.55–22.3°S) was added to `boxes.yaml` and read with `python water/seed.py infra`, `gdw` and `basewater` (Overture's public bucket, 7,657 base/water rows, no charge). The v2 baseline was built with the code on `main` in a separate worktree. Both ran `python water/sprout.py features` and `window` on the same window reads.
+
+| Window | Reservoir cells v2 → v3 | Cell changes | New OpenStreetMap reservoirs | Names gained (OSM walls, GDW dams, GDW reservoirs, OSM reservoirs) |
+| --- | --- | --- | --- | --- |
+| Orange | 642,795 → 642,796 | none to reservoir: 1 | 7 "Cement Dam" or "Old Cement Dam", each under 0.001 km² | 0, 0, 0, 0 |
+| Kruger | 154,645 → 155,834 | none to reservoir: 1,189 | 47, such as Lugmag, Silolweni, Big, Marheya, Mantimahle, Makhohlola and Berg-en-Dal Dam | 49, 19, 18, 0 |
+| Laos | 949,651 → 949,752 | none to reservoir: 101 | 3: Đập Hao Hao, Đập Trang Lầy, Nong Dam | 6, 3, 3, 2 |
+
+No cell changed otherwise, no OpenStreetMap reservoir was lost and no dam cell changed. None of the 148 natural lakes is in these windows.
+
+In Kruger:
+- Makhohlola Dam, Silolweni Dam and Nshawu Dam are reservoirs. Zambhala Waterhole is not.
+- Global Dam Watch reservoir 24252, which had no name in v2, is now Mtshawu Dam on both its reservoir and its dot.
+
+Names are still missing on many features. In Kruger, 205 of 237 OpenStreetMap walls and 297 of 383 OpenStreetMap reservoirs have no name, because neither the wall nor its water is named. Orange's farm dams and reservoirs are almost all unnamed.
+
+**Natural lakes list.** `python water/batch.py lakes --upload` wrote `gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v3/natural-lakes.parquet` (148 rows, GDW_ID and share). The sprout and tiles jobs fetch it with the Global Dam Watch seed.
+
+**Pilots.** Approved with the task file on 4 December 2026. The seed pilot was submitted at 07:25 UTC as `water-2026-10-seed-pilot-30s-030e-202612040724`: one task, block `30S_030E`, spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v3/30S_030E.parquet`. The sprout and tiles pilots follow once it has a record.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-pilot-30s-030e-202612040724 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-pilot-30s-030e-202612040724 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The seed pilot SUCCEEDED in 22 s, with the block written in 10.7 s at a peak of 0.65 GB. It has 6,036 rows against v2's 5,900. The 136 new rows are water polygons (645 → 731), ponds (440 → 479) and lakes (22 → 33) named as a dam, reservoir or pond that no dam touches. The other classes are unchanged. Of the polygon, pond and lake rows, 221 have a listed name.
+
+The sprout pilot (`--layers dams`) was submitted at 08:20 UTC as `water-2026-10-sprout-pilot-30s-030e-202612040817`, writing to `gs://nature-watch-bucket/scratch/water/pilot/`. The tiles pilot was submitted at 08:21 UTC as `water-2026-10-tiles-pilot-30s-030e-202612040818`, writing to `gs://nature-watch-bucket/scratch/water/tiles/pilot/water-30S_030E.pmtiles`.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-pilot-30s-030e-202612040817 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-pilot-30s-030e-202612040817 --location=europe-west1 --project=nature-watch-387210   # cancel
+gcloud batch jobs describe water-2026-10-tiles-pilot-30s-030e-202612040818 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-tiles-pilot-30s-030e-202612040818 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The sprout pilot SUCCEEDED in 41 s: 6,098 features and 1,730,092 reservoir cells, against 1,726,135 in the published v2 block. That is 3,965 cells gained and 8 lost. The 8 are on the west edge at 30.0°E, where the neighbour's v3 seed did not exist yet, as in the v2 pilot. Dam cells are unchanged at 21,603. Peak memory was 4.9 GB.
+
+The tiles pilot SUCCEEDED in 23 s: 17,850 features written, 2,510,941 bytes, largest tile 17,429 bytes.
+
+At zoom 13 over Kruger, against the published v2 archive:
+- There are 707 cards against 660. None is lost, and the 47 new ones are the named reservoirs.
+- 149 cards are named, against 54.
+- Each Global Dam Watch id carries one card.
+- Makhohlola Dam (`w187428021`), Silolweni Dam (`w183415130`) and Nshawu Dam (`w118115639`) are reservoirs with their names. Global Dam Watch reservoir 24252 is named Mtshawu Dam. Zambhala Waterhole is not drawn.
+
+**Revised cost, from the pilots.** For approval before the full jobs. Spot prices are those of task 03b. The pilot blocks took about as long as v2's (seed 10.7 s against 9.9 s, sprout 23.9 s against 23.7 s), so the v3 runs should cost what the v2 runs did:
+
+| Job | Machine | Expected | Cost |
+| --- | --- | --- | --- |
+| Seed, 647 blocks | 20 spot `e2-standard-4` | about 1.2 task-hours, 15–20 minutes | about $0.15 |
+| Dams sprout, 648 blocks | 20 spot `e2-highmem-2` | about 2.2 task-hours, 20–25 minutes | about $0.14 |
+| Tiles | one spot `e2-standard-8` | about 35–40 minutes | about $0.10, with disk |
+
+The total is about $0.40 ($0.35–0.50), and the pilots cost under $0.01. The new objects hold about 2.7 GB (seed 1.35, sprout 0.58, archive 0.76), about $0.05 a month.
+
+**Seed, all blocks.** Approved by the user on 4 December 2026 with the revised cost above. Submitted at 09:06 UTC as `water-2026-10-seed-202612040905`: 20 tasks, 648 blocks (1–172 a task), spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v3/`. `30S_030E` is skipped, since the pilot wrote it.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-202612040905 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-202612040905 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The seed job succeeded in 863 s: 648 block records, 302 with data, 2,238,589 rows, 136,032 of them touched by a dam.
+
+**Dams sprout, all blocks.** Submitted at 13:23 UTC as `water-2026-10-sprout-202612041321`: 20 tasks, 648 blocks (26–76 a task), spot `e2-highmem-2`. It writes `gs://nature-watch-bucket/sprouts/dams/2026-10/v3/blocks/`.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-202612041321 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-202612041321 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The sprout succeeded in 1,290 s: 648 records, 289 blocks with data, 1,556,385 features (v2: 1,503,737). Dam cells are the same as v2 in every block (3,183,800). Reservoir cells fell from 1,057,480,530 to 666,573,973: 137 blocks gained and 53 lost. Every one of the 395,886,582 cells lost lies within 0.01° of a natural lake's GDW outline; none lie outside.
+
+**Tiles.** Submitted at 14:40 UTC as `water-2026-10-tiles-202612041438`: 1 task, 342 blocks, spot `e2-standard-8` on the places Tippecanoe 2.79.0 image. It writes `gs://nature-watch-tiles/water/2026-10/v3/water.pmtiles`.
+
+```bash
+gcloud batch jobs describe water-2026-10-tiles-202612041438 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-tiles-202612041438 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Tiles run record.** The job SUCCEEDED in 40 minutes, 14:41–15:21 UTC: 1,623 s fetching seeds and writing features for 342 blocks, 716 s of Tippecanoe, peak 2.1 GB. 1,555,504 dams and reservoirs (v2 1,502,886) and 1,231,529 works, 5,511,651 features written. It published `water.pmtiles`, 748,105,123 bytes (v2 739,823,479), zooms 2–13, with `Cache-Control: public, max-age=31536000, immutable`. Its description names `dams-2026-10-v3` and `water-works-2026-10-v1`, and its attribution names Global Dam Watch v1.0, OpenStreetMap and Overture.
+
+| Zoom | Tiles | Bytes | Largest tile |
+| --- | --- | --- | --- |
+| 2 | 12 | 370,645 | 95,602 |
+| 3 | 32 | 617,973 | 87,060 |
+| 4 | 96 | 1,135,094 | 104,873 |
+| 5 | 275 | 2,228,029 | 80,782 |
+| 6 | 889 | 9,391,287 | 162,560 |
+| 7 | 2,695 | 17,153,373 | 113,646 |
+| 8 | 7,893 | 25,703,759 | 105,536 |
+| 9 | 22,963 | 38,168,233 | 142,736 |
+| 10 | 64,489 | 86,635,888 | 266,017 |
+| 11 | 168,158 | 120,998,412 | 198,868 |
+| 12 | 394,635 | 176,133,778 | 93,158 |
+| 13 | 836,160 | 267,753,969 | 36,851 |
+
+Every tile is under Tippecanoe's 500 KB limit.
+
+**Checks (4 December 2026).**
+
+- Cut from the v2 and v3 `dams` blocks, the only cell changes are none to reservoir: Orange 642,795 → 642,796, Kruger 154,645 → 155,834, Laos 949,724 → 949,825. No dam cell changes.
+- Lake Victoria (32.5–33.5°E, 1–2°S) has 15 reservoir cells left, against 15,342,108 in v2. They are a strip on the Tanzanian shore at 33.49°E, a reservoir on land. Baikal (107.5–108°E, 53–53.5°N) has none, against 3,474,375. Lake Pedder (517,878) and Manicouagan (372,358) keep every cell.
+- A range request for the archive answers 206, with `Access-Control-Allow-Origin` for `http://localhost:5173` and the immutable cache header.
+- Orange at zoom 13: every v2 card is still there: 23 dams, 13 works, and 48 reservoirs, now 50.
+
+**Cost of the v3 runs.** Running hours come from the task events, plus about 3 minutes of start-up for each machine:
+
+| Job | Running hours | Cost |
+| --- | --- | --- |
+| Three `30S_030E` pilots | under 0.1 | under $0.01 |
+| Seed `water-2026-10-seed-202612040905`, spot `e2-standard-4` | 1.19 | about $0.15 |
+| Dams sprout `water-2026-10-sprout-202612041321`, spot `e2-highmem-2` | 2.20 | about $0.14 |
+| Tiles `water-2026-10-tiles-202612041438`, spot `e2-standard-8` | 0.66 | about $0.10, plus about $0.01 of disk |
+
+The total is about $0.40, within the estimate of $0.35–0.50. The scratch under `gs://nature-watch-bucket/scratch/water/` is deleted, and no job or machine is left running. The new objects hold about 2.7 GB: the seed with `natural-lakes.parquet` 1.33 GB, the sprout 0.57 GB and the archive 0.75 GB. That costs about $0.05 a month.
