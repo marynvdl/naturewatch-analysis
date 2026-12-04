@@ -114,3 +114,45 @@ Renders, in `data/railways/renders/`: Gauteng at zooms 4, 8 and 11 (Johannesburg
 | Sprout | 648 blocks in 20 tasks; about 330 with rail in or beside them at 10–25 s each, the rest a record only | spot `e2-highmem-2`, 100 GB `pd-standard`, 2–3 task-hours, 15–30 minutes of wall time | about $0.08–0.15, plus about $0.01 of disk | 0.1–0.3 GB (1.2–3.4 bytes a rail cell, 50–85 million cells) | under $0.01 |
 
 One-off compute about $0.27–0.41, against $0.20–0.50 for these two steps in the task 01 estimate. Both pilots used about 10 machine-minutes, under $0.02. The full seed skips the two pilot blocks. The pilot COGs in the scratch prefix are deleted after the full run.
+
+**Seed, all blocks.** Approved by the user on 4 December 2026 with the revised cost above. Submitted at 17:50 UTC as `railways-2026-10-seed-202612041750`: 20 tasks, 648 blocks (1–238 a task), spot `e2-standard-4`, 50 GB disk, up to 3 retries a task. The two pilot blocks are skipped. It writes `gs://nature-watch-bucket/seeds/railways/overture/2026-10-21.0/`.
+
+```
+gcloud batch jobs describe railways-2026-10-seed-202612041750 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=railways-2026-10-seed-202612041750 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete railways-2026-10-seed-202612041750 --location=europe-west1 --project=nature-watch-387210   # cancel
+python railways/batch.py records seed
+```
+
+Seed result: the job ran 14 min 17 s, 17:51–18:05 UTC, every task succeeding first time. 648 records, 223 blocks with rows. 1,888,119 rows in 518,696,339 bytes, 5,935 s of query in all, peak 6.8 GB. By class: 1,480,724 `standard_gauge` and 30,801 `narrow_gauge`, the task 01 count exactly, and 376,594 `unknown` with a kept flag (of 400,060). Rows with each flag on some part: 229,823 abandoned, 142,046 disused, 53,624 tunnel, 10,392 under construction.
+
+**Sprout, all blocks.** Submitted at 18:08 UTC as `railways-2026-10-sprout-202612041808`: 20 tasks, 648 blocks (5–96 a task), spot `e2-highmem-2`, 100 GB `pd-standard`, up to 3 retries a task. It writes `gs://nature-watch-bucket/sprouts/railways/2026-10/v1/blocks/`.
+
+```
+gcloud batch jobs describe railways-2026-10-sprout-202612041808 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=railways-2026-10-sprout-202612041808 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete railways-2026-10-sprout-202612041808 --location=europe-west1 --project=nature-watch-387210   # cancel
+python railways/batch.py records sprout
+```
+
+Sprout result: the job ran 7 min 14 s, 18:09–18:17 UTC, every task succeeding first time. 648 records, 223 blocks with a COG, 488,061,406 bytes. 102,574,500 rail cells: 79,131,769 working, 5,714,839 disused, 17,727,892 abandoned. 1,961,761 pieces burned from 1,892,364 segment reads (a segment that crosses a block edge is read by both blocks). Block time 2,373 s in all (100 s of seed fetches), peak 3.3 GB. `collect` wrote `railways-2026-10.vrt` and the STAC files `collection.json` and `railways-2026-10-v1.json`, and the pilot files in the scratch prefix were deleted.
+
+**Check.** The two windows cut from the VRT, against the task 01 sprouts:
+
+| Window | Working | Disused | Abandoned | Cells that differ |
+| --- | --- | --- | --- | ---: |
+| Gauteng | 136,206 (task 01: 136,208) | 7,284 (7,285) | 28,706 (28,706) | 3 |
+| Trans-Gabon, across `10S_010E` and `00N_010E` | 15,920 (15,920) | 0 | 0 | 0 |
+
+The 3 Gauteng cells are the pilot's: segment ends lying exactly on a grid line, a tie the laptop and the Batch machine round apart. No window cell is added along an edge: no segment stored outside a window reaches into it in a cell task 01 did not already mark.
+
+**Cost.** At spot prices of about $0.07 an hour for `e2-standard-4` and $0.045 for `e2-highmem-2`:
+
+| Step | Machine time | Compute |
+| --- | --- | ---: |
+| Pilots | about 10 machine-minutes | under $0.02 |
+| Seed | 1.66 task-hours on the machines, about 2.3 machine-hours with boot | about $0.16 |
+| Sprout | 0.72 task-hours, about 1.4 machine-hours with boot | about $0.06 |
+| Standard disk, 100 GB a sprout machine | about 140 GB-hours | about $0.01 |
+
+About $0.25 in all, inside the approved $0.27–0.41 and the task 01 estimate. Reading Overture and the seed inside the region cost nothing; the checks copied about 15 MB out. The seed is 0.52 GB, as estimated. The sprout is 0.49 GB against 0.1–0.3 GB: 4.8 bytes a rail cell on average, as sparse lines compress worse than the dense pilot blocks (1.2–3.4). Storage is about $0.012 a month for the seed and $0.011 for the sprout at $0.023 per GB.
