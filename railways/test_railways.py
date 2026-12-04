@@ -75,13 +75,32 @@ def test_unknown_burns_only_its_flagged_parts():
     assert rules.pieces("unknown", [flag("is_disused", between=[0.25, 0.75])]) == [(0.25, 0.75, rules.DISUSED)]
 
 
-def test_burn_is_all_touched_and_the_highest_status_wins():
-    import shapely
+def wkb(points):
+    from osgeo import ogr
 
+    line = ogr.Geometry(ogr.wkbLineString)
+    for x, y in points:
+        line.AddPoint_2D(x, y)
+    return line.ExportToIsoWkb()
+
+
+def test_substring_matches_shapely():
+    shapely = pytest.importorskip("shapely")
+    from shapely.ops import substring
+
+    points = np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (4.0, 6.0)])
+    line = shapely.LineString(points)
+    for a, b in ((0.0, 1.0), (0.0, 0.3), (0.1, 0.25), (0.25, 0.75), (0.6, 1.0), (0.2, 0.2001)):
+        expected = np.array(substring(line, a, b, normalized=True).coords)
+        assert np.allclose(sprout.substring(points, a, b), expected), (a, b)
+    assert sprout.substring(points, 0.5, 0.5) is None
+
+
+def test_burn_is_all_touched_and_the_highest_status_wins():
     bounds = (0.0, 0.0, 0.01, 0.01)  # 40 × 40 cells
-    working = shapely.LineString([(0.001, 0.005), (0.009, 0.005)])
-    abandoned = shapely.LineString([(0.005, 0.001), (0.005, 0.009)])
-    rows = [("standard_gauge", None, working.wkb), ("unknown", [flag("is_abandoned")], abandoned.wkb)]
+    working = wkb([(0.001, 0.005), (0.009, 0.005)])
+    abandoned = wkb([(0.005, 0.001), (0.005, 0.009)])
+    rows = [("standard_gauge", None, working), ("unknown", [flag("is_abandoned")], abandoned)]
     mem = sprout.burn(sprout.piece_geometries(rows), bounds)
     band = mem.GetRasterBand(1).ReadAsArray()
     assert set(np.unique(band)) == {0, rules.ABANDONED, rules.WORKING}
@@ -122,3 +141,82 @@ def test_root_round_trips():
     tile = tiles.RailTile(np.ones((2, 2), np.float32), np.full((2, 2), 3, np.uint8), 5)
     back = tiles.load_root(tiles.save_root(tile))
     assert back.zoom == 5 and back.status.tolist() == tile.status.tolist()
+
+
+# ---- the global blocks ----------------------------------------------------------------
+
+
+def fixture_segments(path: Path) -> None:
+    """Overture-shaped segments: rail main lines, a tram, an unflagged and an abandoned `unknown`, and a road."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
+    rows = [  # id, subtype, class, flag, x0, y0, x1, y1
+        ("in", "rail", "standard_gauge", None, 21, -29, 22, -28),
+        ("tram", "rail", "tram", None, 21, -29, 22, -28),
+        ("bare", "rail", "unknown", None, 21, -29, 22, -28),
+        ("old", "rail", "unknown", "is_abandoned", 23, -27, 24, -27),
+        ("road", "road", "primary", None, 21, -29, 22, -28),
+        ("across", "rail", "narrow_gauge", None, 29, -25, 32, -25),  # centre 30.5°E: the next block
+        ("beside", "rail", "standard_gauge", None, 31, -25, 33, -25),  # wholly in the next block
+    ]
+    values = ", ".join(
+        f"('{i}', '{st}', '{c}', {f'[{{values: [{chr(39)}{f}{chr(39)}], between: NULL::DOUBLE[]}}]' if f else 'NULL'}, "
+        f"{x0}, {y0}, {x1}, {y1})"
+        for i, st, c, f, x0, y0, x1, y1 in rows
+    )
+    con.execute(f"""
+        COPY (
+            SELECT id, subtype, class, rail_flags::STRUCT("values" VARCHAR[], "between" DOUBLE[])[] AS rail_flags,
+                   {{'primary': id}} AS names,
+                   [{{'dataset': 'OpenStreetMap', 'record_id': 'w1@2'}}] AS sources,
+                   {{'xmin': least(x0, x1)::FLOAT, 'xmax': greatest(x0, x1)::FLOAT,
+                     'ymin': least(y0, y1)::FLOAT, 'ymax': greatest(y0, y1)::FLOAT}} AS bbox,
+                   ST_MakeLine(ST_Point(x0, y0), ST_Point(x1, y1)) AS geometry
+            FROM (VALUES {values}) t(id, subtype, class, rail_flags, x0, y0, x1, y1)
+        ) TO '{path}' (FORMAT parquet)
+    """)
+
+
+def test_seed_block_keeps_main_lines_and_flagged_unknown_by_centre(tmp_path):
+    seed = load("seed")
+    source = tmp_path / "segments.parquet"
+    fixture_segments(source)
+    con = seed.roads_seed.connect()
+    record = seed.write_block(con, f"read_parquet('{source}')", (20.0, -30.0, 30.0, -20.0), tmp_path / "30S_020E.parquet")
+    assert record["rows"] == 2
+    assert record["by_class"] == {"standard_gauge": 1, "unknown": 1}
+    assert record["by_flag"] == {"is_abandoned": 1}
+    ids = {r[0] for r in con.execute(f"SELECT id FROM read_parquet('{tmp_path / '30S_020E.parquet'}')").fetchall()}
+    assert ids == {"in", "old"}
+    nxt = seed.write_block(con, f"read_parquet('{source}')", (30.0, -30.0, 40.0, -20.0), tmp_path / "30S_030E.parquet")
+    assert nxt["rows"] == 2  # across and beside
+
+
+def test_sprout_reads_neighbour_rows_that_reach_the_block(tmp_path):
+    seed = load("seed")
+    source = tmp_path / "segments.parquet"
+    fixture_segments(source)
+    con = seed.roads_seed.connect()
+    paths = []
+    for name, bounds in (("30S_020E", (20.0, -30.0, 30.0, -20.0)), ("30S_030E", (30.0, -30.0, 40.0, -20.0))):
+        dest = tmp_path / f"{name}.parquet"
+        seed.write_block(con, f"read_parquet('{source}')", bounds, dest)
+        paths.append(str(dest))
+    rows = sprout.read_rows(con, sprout.rows_query(paths, (20.0, -30.0, 30.0, -20.0)))
+    assert sorted(cls for cls, _, _ in rows) == ["narrow_gauge", "standard_gauge", "unknown"]  # not `beside`
+    assert [f for cls, f, _ in rows if cls == "unknown"] == [[{"values": ["is_abandoned"], "between": None}]]
+
+
+def test_block_plan():
+    batch = load("batch")
+    plan = batch.make_plan("seed", "30S_020E,50N_010E")
+    assert plan == {"kind": "seed", "groups": [["30S_020E"], ["50N_010E"]], "pilot": True}
+    with pytest.raises(Exception):
+        batch.make_plan("seed", "31S_020E")
+    seeds = {b: {"rows": 0} for b in batch.blocks.all_blocks()}
+    seeds["30S_020E"] = {"rows": 100}
+    weights = batch.sprout_weights(seeds)
+    assert weights["30S_020E"] == weights["20S_020E"] == 50_100  # the block and a neighbour
+    assert weights["50N_010E"] == 0

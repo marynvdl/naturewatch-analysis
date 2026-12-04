@@ -81,6 +81,40 @@ def write_seed(name: str) -> dict:
     return record
 
 
+def block_query(source: str, block_bounds) -> str:
+    """The global seed rows of one 10° block: every kept rail row whose bbox centre is in it, as roads."""
+    centre, order = roads_seed.centre_filter(block_bounds)
+    return f"""
+        {SEED_SELECT} FROM {source}
+        WHERE {bbox_where(block_bounds)} AND {centre} AND {SEED_WHERE}
+        ORDER BY {order}
+    """
+
+
+COUNTED_FLAGS = ("is_abandoned", "is_disused", "is_under_construction", "is_tunnel")
+
+
+def write_block(con, source: str, block_bounds, dest: Path) -> dict:
+    """One block's seed at dest, its rows by class, and the rows carrying each status or tunnel flag on any part.
+    No file when there is no row."""
+    started = time.perf_counter()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"COPY ({block_query(source, block_bounds)}) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
+    seconds = time.perf_counter() - started
+    src = f"read_parquet('{dest}')"
+    by_class = dict(con.execute(f"SELECT class, count(*) FROM {src} GROUP BY 1 ORDER BY 1").fetchall())
+    by_flag = dict(zip(COUNTED_FLAGS, con.execute(
+        "SELECT " + ", ".join(f"count(*) FILTER (WHERE list_contains({FLAG_VALUES}, '{f}'))" for f in COUNTED_FLAGS) + f" FROM {src}"
+    ).fetchone()))
+    rows = int(sum(by_class.values()))
+    stored = dest.stat().st_size
+    if rows == 0:
+        dest.unlink()
+        stored = 0
+    return {"rows": rows, "bytes": stored, "seconds": round(seconds, 1),
+            "by_class": {k: int(v) for k, v in by_class.items()}, "by_flag": {k: int(v) for k, v in by_flag.items() if v}}
+
+
 def connect():
     con = roads_seed.connect()
     con.execute(f"SET s3_region='{SOURCE['s3_region']}'")
