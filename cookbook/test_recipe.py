@@ -40,6 +40,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "places-recognitions.yaml",
         "power-lines-2026-10-v1.yaml",
         "power-sites-2026-10-v1.yaml",
+        "railways-2026-10-v1.yaml",
         "roads-2026-10-v1.yaml",
         "water-works-2026-10-v1.yaml",
     ]
