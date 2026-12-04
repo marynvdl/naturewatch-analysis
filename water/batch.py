@@ -4,13 +4,16 @@
 The 648 blocks of 10° are split into at most 20 runs of similar weight, one Batch task each, as roads and energy.
 Each block writes its output, then a JSON record, so a rerun skips finished blocks. One sprout task writes both
 sprouts, so each seed block is read once. The Global Dam Watch seed is written on the laptop (water/seed.py gdw-seed).
+The paths are dams-2026-10-v2's (task 03b): the seed adds the water polygons, ponds and lakes an OpenStreetMap dam
+touches, reading the Energy seed's dams of each block and its neighbours. Version 1 is kept as published.
 
   python water/batch.py submit seed --pilot 10N_100E             print the pilot job, submit nothing
   python water/batch.py submit seed --pilot 10N_100E --approved  submit it
   python water/batch.py submit seed --approved                   every block
   python water/batch.py submit sprout --approved                 every block, after every seed block has a record
-  python water/batch.py collect                                  both VRTs and STAC files, after every sprout block
-  python water/batch.py records seed|sprout [--pilot]            totals from the records written so far
+  python water/batch.py submit sprout --layers dams --approved   only the dams sprout (task 03b); water-works v1 is kept
+  python water/batch.py collect [--layers dams]                  the VRTs and STAC files, after every sprout block
+  python water/batch.py records seed|sprout [--pilot] [--layers dams]   totals from the records written so far
   python water/batch.py submit tiles --pilot 10N_100E,30S_030E [--approved]   those blocks' archive, to scratch
   python water/batch.py submit tiles --approved                  water.pmtiles: every block, one Tippecanoe run
 
@@ -52,7 +55,11 @@ import rules  # noqa: E402  water/rules.py
 
 wseed = _load("water_seed", HERE / "seed.py")
 wsprout = _load("water_sprout", HERE / "sprout.py")
-wtiles = _load("water_tiles", HERE / "tiles.py")
+
+
+def tiles_module():
+    """water/tiles.py, which needs tiles/pyramid.py: only the tiles job ships it."""
+    return sys.modules.get("water_tiles") or _load("water_tiles", HERE / "tiles.py")
 
 TASKS = rb.TASKS
 RECIPES = {"dams": rules.DAMS, "water-works": rules.WORKS}
@@ -108,19 +115,52 @@ def record_object(block: str, pilot: bool) -> str:
 # ---- seed task -----------------------------------------------------------------------
 
 
+def has_dams(record: dict) -> bool:
+    """An Energy seed block with water rows, which may hold OpenStreetMap dams."""
+    return bool(record.get("by_subtype", {}).get("water"))
+
+
+def load_dams(con, block: str, cache: Path, keep: set[str]) -> tuple[str | None, list[str]]:
+    """A temporary table of the OpenStreetMap dams of the block and its neighbours, from the Energy seed, or None."""
+    found, _ = rb.neighbour_seeds(INFRA, block, False)
+    found = [(n, r) for n, r in found if has_dams(r)]
+    names = {n for n, _ in found} | keep
+    for path in cache.glob("*.parquet"):
+        if path.stem not in names:
+            path.unlink()
+    if not found:
+        return None, []
+    paths = [str(rb.fetch_seed(INFRA, n, r, cache)) for n, r in found]
+    rule = rules.DAMS["dams"]["osm_dams"]
+    con.execute(
+        f"CREATE OR REPLACE TEMP TABLE block_dams AS SELECT geometry FROM read_parquet([{', '.join(repr(p) for p in paths)}]) "
+        f"WHERE subtype = '{rule['subtype']}' AND class IN ({rules.quoted(rule['classes'])})"
+    )
+    if not con.execute("SELECT count(*) FROM block_dams").fetchone()[0]:
+        return None, [n for n, _ in found]
+    return "block_dams", [n for n, _ in found]
+
+
 def run_seed(plan: dict, work: Path) -> None:
+    """Version 2: version 1's rows, and the water polygons, ponds and lakes an OpenStreetMap dam touches."""
     rb.require_batch()
     work.mkdir(parents=True, exist_ok=True)
+    cache = work / "seed-infra"
+    cache.mkdir(parents=True, exist_ok=True)
     con = rb.seedmod.connect(work, SHAPES["seed"]["duckdb_memory"])
     con.execute(f"SET s3_region='{SOURCE['s3_region']}'")
     source = f"read_parquet('{SOURCE['path']}')"
-    for block in rb.task_blocks(plan):
+    order = rb.task_blocks(plan)
+    for position, block in enumerate(order):
         data, record_path = rb.seed_object(WATER, block, "parquet"), rb.seed_object(WATER, block, "json")
         if rb.is_complete(rb.read_record(record_path), data):
             print(f"skip {block}: already written", flush=True)
             continue
+        keep = {order[position + 1], *blocks.neighbours(order[position + 1])} if position + 1 < len(order) else set()
+        dams, dam_blocks = load_dams(con, block, cache, keep)
         local = work / f"{block}.parquet"
-        result = wseed.write_block(con, source, blocks.bounds(block), local)
+        result = wseed.write_block(con, source, blocks.bounds(block), local, dams)
+        result["dam_blocks"] = dam_blocks
         if result["rows"]:
             rb.upload(local, data)
             local.unlink()
@@ -136,10 +176,16 @@ def run_seed(plan: dict, work: Path) -> None:
 # ---- sprout task ---------------------------------------------------------------------
 
 
-def sprout_complete(record: dict | None, block: str, pilot: bool) -> bool:
+def plan_layers(plan: dict) -> list[str]:
+    """The sprouts a sprout plan writes. Task 03b rewrites only dams; water-works v1 is kept."""
+    return plan.get("layers", list(RECIPES))
+
+
+def sprout_complete(record: dict | None, block: str, pilot: bool, layers) -> bool:
     if record is None:
         return False
-    return all(rb.is_complete(record["layers"][layer], sprout_object(layer, block, "tif", pilot)) for layer in RECIPES)
+    return all(layer in record["layers"] and rb.is_complete(record["layers"][layer], sprout_object(layer, block, "tif", pilot))
+               for layer in layers)
 
 
 def infra_rows(record: dict) -> int:
@@ -172,9 +218,10 @@ def run_sprout(plan: dict, work: Path, pilot: bool) -> None:
     gcs.gdal.SetCacheMax(256 * 1024 * 1024)
     gdw = fetch_gdw(work)
     order = rb.task_blocks(plan)
+    wanted = plan_layers(plan)
     for position, block in enumerate(order):
         record_path = record_object(block, pilot)
-        if sprout_complete(rb.read_record(record_path), block, pilot):
+        if sprout_complete(rb.read_record(record_path), block, pilot, wanted):
             print(f"skip {block}: already written", flush=True)
             continue
         started = time.perf_counter()
@@ -193,11 +240,11 @@ def run_sprout(plan: dict, work: Path, pilot: bool) -> None:
             paths[kind] = [str(rb.fetch_seed(recipe, name, r, caches[kind])) for name, r in found]
         fetched = time.perf_counter() - started
         bounds = blocks.bounds(block)
-        layers = {layer: {"features": 0, "marked_cells": 0, "by_value": {}, "bytes": 0} for layer in RECIPES}
+        layers = {layer: {"features": 0, "marked_cells": 0, "by_value": {}, "bytes": 0} for layer in wanted}
         if paths["infra"] or paths["water"] or wsprout_has_gdw(con, gdw, bounds):
             sources = wsprout.block_sources(con, paths["infra"], paths["water"], gdw, bounds)
             layers = wsprout.burn_block(con, sources, bounds, work,
-                                        lambda layer, local: rb.upload(local, sprout_object(layer, block, "tif", pilot)))
+                                        lambda layer, local: rb.upload(local, sprout_object(layer, block, "tif", pilot)), wanted)
         pixel = rules.DAMS["grid"]["pixel_size_deg"]
         west, north, cols, rows = wsprout.roads_sprout.snapped(bounds, pixel, tuple(rules.DAMS["grid"]["origin"]))
         record = {
@@ -265,6 +312,7 @@ def run_tiles(plan: dict, work: Path) -> dict:
     import subprocess
 
     rb.require_batch()
+    wtiles = tiles_module()
     import global_cropland as store  # tiles/global_cropland.py: upload, cache header, Range check
     started = time.perf_counter()
     work.mkdir(parents=True, exist_ok=True)
@@ -361,14 +409,14 @@ def sprout_records(pilot: bool = False) -> dict[str, dict]:
     return rb.fetch_records(prefix, DATA / "collect" / "sprout-records")
 
 
-def command_collect() -> None:
+def command_collect(layers: list[str]) -> None:
     work = DATA / "collect"
     records = sprout_records()
     missing = [b for b in blocks.all_blocks() if b not in records]
     if missing:
         raise SystemExit(f"{len(missing)} sprout blocks have no record, for example {missing[0]}")
     ordered = [records[b] for b in blocks.all_blocks()]
-    for layer in RECIPES:
+    for layer in layers:
         recipe = stac_recipe(layer)
         out = work / layer
         out.mkdir(parents=True, exist_ok=True)
@@ -380,10 +428,10 @@ def command_collect() -> None:
         (out / f"{recipe['sprout']['id']}.json").write_text(json.dumps(item, indent=2) + "\n")
         for path in (vrt, out / "collection.json", out / f"{recipe['sprout']['id']}.json"):
             gcs.upload_with_gcloud(path, gcs.gs_join(recipe["sprout"]["path"], path.name))
-    print(json.dumps(totals("sprout", ordered)))
+    print(json.dumps(totals("sprout", ordered, layers)))
 
 
-def totals(kind: str, records) -> dict:
+def totals(kind: str, records, layers=tuple(RECIPES)) -> dict:
     records = list(records)
     out: dict = {"blocks": len(records)}
     if kind == "seed":
@@ -395,8 +443,9 @@ def totals(kind: str, records) -> dict:
             for k, v in r.get("by_class", {}).items():
                 summed[k] = summed.get(k, 0) + v
         out["by_class"] = dict(sorted(summed.items(), key=lambda kv: -kv[1]))
+        out["touched_rows"] = sum(r.get("touched_rows", 0) for r in records)
     else:
-        for layer in RECIPES:
+        for layer in layers:
             items = [r["layers"][layer] for r in records]
             by_value: dict[str, int] = {}
             for item in items:
@@ -431,10 +480,11 @@ def sprout_weights(water: dict[str, dict], infra: dict[str, dict]) -> dict[str, 
     return {b: (w + 4_000_000 if w else 0) for b, w in weights.items()}
 
 
-def make_plan(kind: str, pilot: str | None) -> dict:
+def make_plan(kind: str, pilot: str | None, layers: list[str] | None = None) -> dict:
+    extra = {"layers": layers} if kind == "sprout" and layers else {}
     if pilot:
         blocks.corner(pilot)
-        return {"kind": kind, "groups": [[pilot]], "pilot": True}
+        return {"kind": kind, "groups": [[pilot]], "pilot": True, **extra}
     if kind == "seed":
         weights = blocks.footer_weights(json.loads((DATA / "footers-base-water.json").read_text()))
     else:
@@ -443,7 +493,7 @@ def make_plan(kind: str, pilot: str | None) -> dict:
         if missing:
             raise SystemExit(f"{len(missing)} seed blocks have no record, for example {missing[0]}: run the seed job first")
         weights = sprout_weights(seeds, infra_records())
-    return {"kind": kind, "groups": blocks.groups(weights, TASKS, 20_000.0), "pilot": False}
+    return {"kind": kind, "groups": blocks.groups(weights, TASKS, 20_000.0), "pilot": False, **extra}
 
 
 def batch_job(prefix: str, kind: str, tasks: int, wheel: str, pilot: bool, plan_name: str) -> dict:
@@ -477,13 +527,13 @@ def published(path: str) -> bool:
     return subprocess.run(["gcloud", "storage", "ls", path], capture_output=True, text=True).returncode == 0
 
 
-def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
+def command_submit(kind: str, pilot: str | None, approved: bool, layers: list[str] | None = None) -> None:
     if kind == "tiles":
         plan = tiles_plan(pilot)
         if not pilot and published(rules.DAMS["tiles"]["path"]):
             raise SystemExit(f"{rules.DAMS['tiles']['path']} exists: not overwritten")
     else:
-        plan = make_plan(kind, pilot)
+        plan = make_plan(kind, pilot, layers)
     work = DATA / "batch"
     work.mkdir(parents=True, exist_ok=True)
     wheel = rb.duckdb_wheel(work)
@@ -516,7 +566,7 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
     elif pilot:
         print(f"output: {gcs.gs_join(scratch(), 'pilot/')}")
     else:
-        print(f"output: {', '.join(gcs.gs_join(r['sprout']['path'], 'blocks/') for r in RECIPES.values())}")
+        print(f"output: {', '.join(gcs.gs_join(RECIPES[l]['sprout']['path'], 'blocks/') for l in plan_layers(plan))}")
     if not approved:
         print("not submitted: pass --approved once the cost is approved")
         return
@@ -544,11 +594,16 @@ def main() -> None:
     parser.add_argument("--pilot", nargs="?", const="", help="one block, for example 10N_100E; with records, the pilot's")
     parser.add_argument("--pilot-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--layers", help="the sprouts to write, collect or count, for example dams; by default both")
     args = parser.parse_args()
+    layers = args.layers.split(",") if args.layers else None
+    for layer in layers or []:
+        if layer not in RECIPES:
+            parser.error(f"unknown layer {layer}")
     if args.command == "submit":
         if not args.kind:
             parser.error("submit needs seed or sprout")
-        command_submit(args.kind, args.pilot or None, args.approved)
+        command_submit(args.kind, args.pilot or None, args.approved, layers)
     elif args.command == "run-seed":
         run_seed(json.loads(args.plan.read_text()), args.work)
     elif args.command == "run-tiles":
@@ -556,10 +611,10 @@ def main() -> None:
     elif args.command == "run-sprout":
         run_sprout(json.loads(args.plan.read_text()), args.work, args.pilot_run)
     elif args.command == "collect":
-        command_collect()
+        command_collect(layers or list(RECIPES))
     else:
         records = seed_records() if args.kind == "seed" else sprout_records(args.pilot is not None)
-        print(json.dumps(totals(args.kind or "seed", records.values()), indent=1))
+        print(json.dumps(totals(args.kind or "seed", records.values(), layers or list(RECIPES)), indent=1))
 
 
 if __name__ == "__main__":

@@ -82,7 +82,8 @@ function draw() {
     `<br><b>Dams</b><br><span class="sw" style="background:#ffcc00;border-radius:6px;border:2px solid ${COL.gdw}"></span>Global Dam Watch, from zoom 2<br>` +
     `<span class="sw" style="background:#ffcc00;border-radius:6px"></span>OpenStreetMap, from zoom 7` +
     `<br><b>Water works, from zoom 6</b><br>` + ['canal', 'weir', 'pipeline', 'wastewater'].map(k => `<span class="sw" style="background:${COL[k]};border:1px solid #0004"></span>${k}`).join('<br>') +
-    `<div id="note">Placeholder colours. Dams are dots to zoom ${POINT_MAX}, then lines. Cards from zoom ${POINT_MAX + 1}: click a feature.</div>`;
+    `<div id="note">Placeholder colours. Dams are dots to zoom ${POINT_MAX}, then lines. Cards from zoom ${POINT_MAX + 1}: click a feature. ` +
+    `A Global Dam Watch card is on its reservoir, else on the nearest matched wall, else on its point.</div>`;
 }
 map.on('click', e => {
   const f = map.queryRenderedFeatures(e.point, { layers: IDS })[0];
