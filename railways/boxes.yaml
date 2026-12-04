@@ -1,0 +1,12 @@
+# Boxes for the railways recipe (task 01 of the Transport parcel in naturewatch-app).
+# window: the 2° sample windows for the seed, the sprout and the tile sample. west, south, east, north.
+# check: small boxes inside the windows for the imagery check.
+boxes:
+  - {name: gauteng, kind: window, bounds: [27.0, -27.0, 29.0, -25.0], label: "Dense: Johannesburg, Pretoria and the Witwatersrand"}
+  - {name: trans-gabon, kind: window, bounds: [11.5, -1.5, 13.5, 0.5], label: "Remote: the Trans-Gabon between Booué and Lastoursville"}
+  - {name: check-abandoned-north, kind: check, bounds: [28.471, -24.985, 28.484, -24.973], label: "Abandoned, 112 km line north of Pretoria"}
+  - {name: check-abandoned-west, kind: check, bounds: [27.721, -25.835, 27.734, -25.823], label: "Abandoned, 69 km line west of Pretoria"}
+  - {name: check-abandoned-south, kind: check, bounds: [28.581, -27.130, 28.594, -27.118], label: "Abandoned, 62 km line south of the window"}
+  - {name: check-disused, kind: check, bounds: [28.644, -25.748, 28.657, -25.736], label: "Disused, 13 km line east of Pretoria"}
+  - {name: check-gautrain-tunnel, kind: check, bounds: [27.99, -26.22, 28.10, -26.08], label: "Gautrain tunnel, Park Station to Rosebank and Sandton"}
+  - {name: check-lastoursville, kind: check, bounds: [12.775, -0.808, 12.797, -0.789], label: "Trans-Gabon at Lastoursville"}

@@ -1,0 +1,61 @@
+# Hand-edited catalog for railways, part of the Transport layer (task 01 of the Transport parcel in naturewatch-app).
+# One snapshot of OpenStreetMap main-line railways through Overture: a seed, a sprout on the stats grid, and raster PMTiles.
+# The schema counts, the imagery checks and the sample figures are in railways/README.md.
+# Approved by the user on 4 December 2026. railways/rules.py reads the rules below.
+id: railways-2026-10-v1
+title: Overture railways, release 2026-10-21.0
+source:
+  name: Overture Maps transportation, segments (OpenStreetMap)
+  url: https://docs.overturemaps.org/guides/transportation/
+  release: 2026-10-21.0
+  path: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=transportation/type=segment/*.parquet
+  s3_region: us-west-2
+  licence: ODbL-1.0
+  attribution: © OpenStreetMap contributors, Overture Maps Foundation
+period: {start: 2026-10-21, end: 2026-10-21}
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+rail:
+  subtype: rail
+  # Main lines. Light rail, subway, tram, monorail and funicular are left out.
+  classes: [standard_gauge, narrow_gauge]
+  # Overture puts OpenStreetMap abandoned and disused railways in class `unknown` with a rail flag.
+  # An `unknown` segment is kept only for its parts under one of these flags; model and display track is left out.
+  unknown_kept_with: [is_abandoned, is_disused, is_under_construction]
+  # Parts flagged as tunnel are not burned. A flag with `between` covers that part of the segment only.
+  left_out: [is_tunnel]
+  # Status of a part, from its flags. Abandoned wins over disused. Under construction is working.
+  status:
+    3: {name: working}
+    2: {name: disused, flag: is_disused}
+    1: {name: abandoned, flag: is_abandoned}
+seed:
+  id: seed-railways-overture-2026-10-21
+  path: gs://nature-watch-bucket/seeds/railways/overture/2026-10-21.0/
+  # The kept segments with their flags as Overture gives them, GeoParquet split by 10° block, as roads.
+  format: geoparquet
+  columns: [id, class, rail_flags, name, osm_id, bbox, geometry]
+sprout:
+  id: railways-2026-10-v1
+  path: gs://nature-watch-bucket/sprouts/railways/2026-10/v1/
+  # One COG per 10° block, a VRT over them and static STAC files. A block without rail is not written and reads 0.
+  burn: all_touched
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    status: {0: none, 1: abandoned, 2: disused, 3: working}
+tiles:
+  path: gs://nature-watch-tiles/railways/2026-10/v1/railways.pmtiles
+  scheme: pmtiles
+  tile_size: 512
+  min_zoom: 0
+  max_zoom: 11
+  # Palette PNG, red carries the value, index 0 is transparent. One rule at every zoom:
+  # red = status × 16 + shade, status the highest under the pixel, shade k = max(1, round(√(share / share_full) × share_steps)),
+  # share the fraction of sprout cells under the pixel that are rail cells. At max_zoom the shade is share_steps.
+  share_steps: 8
+  share_full: 0.1
