@@ -6,7 +6,11 @@
 dams        Each dam is a point to POINT_MAX_ZOOM, from MIN_ZOOM for Global Dam Watch and OSM_DAM_MIN_ZOOM for OpenStreetMap, carrying `source` and `name`, then its own shape with the card.
             An OpenStreetMap dam matched to a Global Dam Watch dam has no point of its own: the Global Dam Watch
             point stands for it, and its line carries only `gdw_id` once shapes show.
-reservoirs  Polygons at every zoom, with `source` and `area_km2`, and the card after POINT_MAX_ZOOM.
+            Each Global Dam Watch card is drawn once (version 2). A dam with a Global Dam Watch reservoir is a dot
+            with only `source`, and nothing after POINT_MAX_ZOOM. A dam without one puts its card on the nearest
+            matched OpenStreetMap wall, or else on its point.
+reservoirs  Polygons at every zoom, with `source` and `area_km2`, and the card after POINT_MAX_ZOOM. A Global Dam
+            Watch reservoir carries its dam's card.
 works       Lines and ponds from WORKS_MIN_ZOOM, with `kind`, and the card after POINT_MAX_ZOOM.
 """
 from __future__ import annotations
@@ -75,12 +79,16 @@ def features_from(dams: Path | None, works: Path | None, con=None):
             yield {"type": "Feature", "properties": props, "geometry": shape,
                    "tippecanoe": {"layer": "reservoirs", "minzoom": POINT_MAX_ZOOM + 1, "maxzoom": MAX_ZOOM}}
             continue
-        matched = props["source"] == "osm" and "gdw_id" in props
-        if not matched:
-            low = {k: props[k] for k in ("source", "name") if k in props}
-            first = MIN_ZOOM if props["source"] == "gdw" else OSM_DAM_MIN_ZOOM
-            yield {"type": "Feature", "properties": low, "geometry": point,
-                   "tippecanoe": {"layer": "dams", "minzoom": first, "maxzoom": POINT_MAX_ZOOM}}
+        shown = props.pop("shown", None)
+        gdw = props["source"] == "gdw"
+        card_wall = gdw and shown == "wall" and "osm_id" in props  # an OpenStreetMap wall with a Global Dam Watch card
+        matched = not gdw and "gdw_id" in props
+        if not matched and not card_wall:
+            keys = ("source",) if shown == "reservoir" else ("source", "name")
+            yield {"type": "Feature", "properties": {k: props[k] for k in keys if k in props}, "geometry": point,
+                   "tippecanoe": {"layer": "dams", "minzoom": MIN_ZOOM if gdw else OSM_DAM_MIN_ZOOM, "maxzoom": POINT_MAX_ZOOM}}
+        if gdw and not card_wall and shown in ("reservoir", "wall"):
+            continue  # the card is on the reservoir or on a wall
         card = {"source": "osm", "gdw_id": props["gdw_id"]} if matched else props
         yield {"type": "Feature", "properties": card, "geometry": shape,
                "tippecanoe": {"layer": "dams", "minzoom": POINT_MAX_ZOOM + 1, "maxzoom": MAX_ZOOM}}
@@ -123,6 +131,8 @@ def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[s
     Watch row when its bbox centre is in the block. Only home rows are written, so each feature is written once.
     The neighbours' OpenStreetMap dams near the block, and the Global Dam Watch dams and reservoirs that the home
     rows reach, are read too, so the dam match and the reservoir test see across the block edge.
+    Neighbour dams are read within twice the match distance of the home dams' reach: every wall matched to the same
+    Global Dam Watch dam is then read, so each block chooses the same wall for its card.
     """
     dam_rule = rules.DAMS["dams"]["osm_dams"]
     pad = rules.MATCH_DEG
@@ -130,10 +140,18 @@ def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[s
     infra_files = ([infra_home] if infra_home else []) + infra_other
     if infra_files:
         home = f"filename = '{infra_home}'" if infra_home else "false"
+        is_dam = f"subtype = '{dam_rule['subtype']}' AND class IN ({rules.quoted(dam_rule['classes'])})"
+        reach = block_bounds
+        if infra_home:
+            home_reach = con.execute(
+                f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM read_parquet('{infra_home}') "
+                f"WHERE {is_dam}").fetchone()
+            if home_reach[0] is not None:
+                reach = (min(reach[0], home_reach[0]), min(reach[1], home_reach[1]),
+                         max(reach[2], home_reach[2]), max(reach[3], home_reach[3]))
         infra = (
             f"(SELECT * EXCLUDE (filename), {home} AS home FROM read_parquet({files(infra_files)}, filename = true) "
-            f"WHERE subtype IN ('water', 'utility') AND ({home} OR (subtype = '{dam_rule['subtype']}' "
-            f"AND class IN ({rules.quoted(dam_rule['classes'])}) AND {meets(block_bounds, pad)})))"
+            f"WHERE subtype IN ('water', 'utility') AND ({home} OR ({is_dam} AND {meets(reach, 2 * pad)})))"
         )
     else:
         infra = EMPTY_INFRA
@@ -142,10 +160,8 @@ def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[s
     reach = con.execute(f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {infra}").fetchone()
     if reach[0] is not None:
         west, south, east, north = min(west, reach[0]), min(south, reach[1]), max(east, reach[2]), max(north, reach[3])
-    res_rule = rules.DAMS["dams"]["osm_reservoirs"]
     res_reach = con.execute(
-        f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {water} "
-        f"WHERE subtype = '{res_rule['subtype']}' AND class IN ({rules.quoted(res_rule['classes'])})"
+        f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {water} WHERE {rules.osm_reservoir_where()}"
     ).fetchone()
     res_where = f" OR {meets(res_reach)}" if res_reach[0] is not None else ""
     return {
@@ -154,12 +170,14 @@ def block_sources(con, block_bounds, infra_home: str | None, infra_other: list[s
         "gdw_dams": f"(SELECT *, ({centre}) AS home FROM read_parquet('{gdw['barriers']}') "
                     f"WHERE ({centre}) OR {meets((west, south, east, north), pad)})",
         "gdw_reservoirs": f"(SELECT *, ({centre}) AS home FROM read_parquet('{gdw['reservoirs']}') WHERE ({centre}){res_where})",
+        "gdw_reservoir_ids": f"(SELECT {rules.GDW_CARD['gdw_id']} FROM read_parquet('{gdw['reservoirs']}'))",
     }
 
 
 def write_block_features(con, sources: dict[str, str], dams: Path, works: Path) -> dict[str, int]:
     """The block's home dams and works rows, with their cards, as Parquet. Returns rows by layer."""
-    dams_sql = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"], home=True)
+    dams_sql = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"], home=True,
+                                touch=False, gdw_reservoir_ids=sources.get("gdw_reservoir_ids"))
     works_sql = rules.works_query(sources["infra"], sources["water"], home=True)
     out = {}
     for name, sql, dest in (("dams", dams_sql, dams), ("works", works_sql, works)):

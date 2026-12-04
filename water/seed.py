@@ -120,23 +120,48 @@ def gdw(names: dict[str, dict]) -> None:
             print(name, part, dest.stat().st_size)
 
 
-def block_query(source: str, block_bounds) -> str:
-    """The global water seed rows of one 10° block: the kept base/water rows whose bbox centre is in it, as roads."""
+def block_query(source: str, block_bounds, dams: str | None = None) -> str:
+    """The global water seed rows of one 10° block: the kept base/water rows whose bbox centre is in it, as roads.
+
+    With `dams`, a table of OpenStreetMap dam geometries, the water polygons, ponds and lakes that a dam touches are
+    kept too (version 2). The dams should be those of the block and its neighbours, since a row may reach past it.
+    """
     import rules  # water/rules.py
 
     centre, order = roads_seed.centre_filter(block_bounds)
+    where = f"{bbox_where(block_bounds)} AND {centre}"
+    if dams is None:
+        return f"""
+            {WINDOW_SELECT} FROM {source}
+            WHERE {where} AND {rules.water_seed_where()}
+            ORDER BY {order}
+        """
     return f"""
-        {WINDOW_SELECT} FROM {source}
-        WHERE {bbox_where(block_bounds)} AND {centre} AND {rules.water_seed_where()}
+        WITH rows AS MATERIALIZED (
+            {WINDOW_SELECT}, {rules.touchable_where()} AS touchable FROM {source}
+            WHERE {where} AND ({rules.water_seed_where()} OR {rules.touchable_where()})
+        ),
+        touched AS (
+            SELECT DISTINCT r.id FROM rows r JOIN {dams} d ON ST_DWithin(r.geometry, d.geometry, {rules.TOUCH_DEG})
+            WHERE r.touchable
+        )
+        SELECT * EXCLUDE (touchable) FROM rows WHERE NOT touchable OR id IN (SELECT id FROM touched)
         ORDER BY {order}
     """
 
 
-def write_block(con, source: str, block_bounds, dest: Path) -> dict:
+def touched_rows(by_class: dict[str, int]) -> int:
+    """The seed rows a dam touches: the water polygons, ponds and lakes, which version 1 did not keep."""
+    import rules  # water/rules.py
+
+    return sum(by_class.get(f"{s}/{c}", 0) for s, c in rules.TOUCHED_KINDS)
+
+
+def write_block(con, source: str, block_bounds, dest: Path, dams: str | None = None) -> dict:
     """One block's water seed at dest, and its rows by subtype and class. No file when there is no row."""
     started = time.perf_counter()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    con.execute(f"COPY ({block_query(source, block_bounds)}) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
+    con.execute(f"COPY ({block_query(source, block_bounds, dams)}) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
     seconds = time.perf_counter() - started
     by_class = con.execute(
         f"SELECT subtype || '/' || class, count(*) FROM read_parquet('{dest}') GROUP BY 1 ORDER BY 1"
@@ -146,7 +171,9 @@ def write_block(con, source: str, block_bounds, dest: Path) -> dict:
     if rows == 0:
         dest.unlink()
         stored = 0
-    return {"rows": rows, "bytes": stored, "seconds": round(seconds, 1), "by_class": {k: int(v) for k, v in by_class}}
+    by_class = {k: int(v) for k, v in by_class}
+    return {"rows": rows, "bytes": stored, "seconds": round(seconds, 1), "by_class": by_class,
+            "touched_rows": touched_rows(by_class)}
 
 
 GDW_PARTS = {"barriers": "GDW_barriers_v1_0", "reservoirs": "GDW_reservoirs_v1_0"}

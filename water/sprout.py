@@ -150,10 +150,9 @@ def block_sources(con, infra: list[str], water: list[str], gdw: dict[str, str], 
         "gdw_dams": f"(SELECT * FROM read_parquet('{gdw['barriers']}') WHERE {where})",
         "gdw_reservoirs": f"(SELECT * FROM read_parquet('{gdw['reservoirs']}') WHERE {where})",
     }
-    res = rules.DAMS["dams"]["osm_reservoirs"]
     extent = con.execute(
         f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {out['water']} "
-        f"WHERE subtype = '{res['subtype']}' AND class IN ({rules.quoted(res['classes'])})"
+        f"WHERE {rules.osm_reservoir_where()}"
     ).fetchone() if water else (None,) * 4
     if extent[0] is None:
         out["gdw_match"] = out["gdw_reservoirs"]
@@ -163,10 +162,11 @@ def block_sources(con, infra: list[str], water: list[str], gdw: dict[str, str], 
 
 
 def block_query(layer: str, sources: dict[str, str]) -> str:
-    """The burned features of one block: only kind, value and geometry, without the card's dam match."""
+    """The burned features of one block: only kind, value and geometry, without the card's dam match.
+    The seed holds only the water polygons, ponds and lakes a dam touches, so the touch is not tested again."""
     if layer == "dams":
         inner = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"],
-                                 gdw_match=sources["gdw_match"], match=False)
+                                 gdw_match=sources["gdw_match"], match=False, touch=False)
     else:
         inner = rules.works_query(sources["infra"], sources["water"])
     return f"SELECT kind, {rules.value_sql(LAYERS[layer]['values'])} AS value, geometry FROM ({inner})"
@@ -182,12 +182,12 @@ def burn_dataset(source: Path, bounds, all_touched: bool):
     return target
 
 
-def burn_block(con, sources: dict[str, str], bounds, work: Path, write) -> dict[str, dict]:
-    """Both sprouts for one block. Areas and lines are burned into two bands, and the higher value is kept,
-    a strip at a time, so a 40,000-cell block is not copied whole. `write(layer, local)` stores a COG;
+def burn_block(con, sources: dict[str, str], bounds, work: Path, write, layers=tuple(LAYERS)) -> dict[str, dict]:
+    """The sprouts of `layers` for one block. Areas and lines are burned into two bands, and the higher value is
+    kept, a strip at a time, so a 40,000-cell block is not copied whole. `write(layer, local)` stores a COG;
     a layer with no marked cell writes none. Returns a record per layer."""
     out = {}
-    for layer in LAYERS:
+    for layer in layers:
         started = time.perf_counter()
         features = work / f"{layer}.parquet"
         con.execute(f"COPY ({block_query(layer, sources)} ORDER BY value) TO '{features}' (FORMAT parquet)")

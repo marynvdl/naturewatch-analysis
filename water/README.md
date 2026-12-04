@@ -279,3 +279,116 @@ Every tile is under Tippecanoe's 500 KB limit, the largest 266 KB at zoom 10, an
 | `water.pmtiles` | spot `e2-standard-8`, 100 GB `pd-standard`, 24 minutes and start-up | about $0.06, plus under $0.01 of disk | 706,501,497 bytes | about $0.02 |
 
 About $0.07 in all, against $0.10–0.21 in the revised estimate and $0.10–0.30 in task 01's. The scratch under `gs://nature-watch-bucket/scratch/water/` (the pilot archive, the job record and the job code, 40.7 MB) is deleted. No Batch job is left running.
+
+## Task 03b runs (3 December 2026): reservoirs behind dams, version 2
+
+The user saw dam walls in Kruger with no water behind them: OpenStreetMap tags much of that water only `natural=water`, which Overture files as `water/water`. The user chose that a water polygon, pond or lake an OpenStreetMap dam touches (within 0.0001°, about 10 m) is a reservoir too; rivers stay out. The user also chose to draw each Global Dam Watch card once: on its reservoir; otherwise on the nearest OpenStreetMap wall matched to it; otherwise on its point. The rules are in `cookbook/recipes/dams-2026-10-v2.yaml`. Version 1 (seed, `dams` sprout and archive) is kept as published, and `water-works` v1 is not rewritten.
+
+- **Seed v2** (`gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v2/`): the v1 rows, plus the touched water polygons, ponds and lakes. Each block reads the OpenStreetMap dams of itself and its eight neighbours from the Energy seed, so a dam stored across the block edge still counts. Each record counts the new rows as `touched_rows`.
+- **`dams` sprout v2**: `submit sprout --layers dams`. The seed holds only touched polygons, so the sprout does not test the touch again. A touched polygon follows the v1 rule and is dropped where it meets a Global Dam Watch reservoir.
+- **Cards in the archive.** A Global Dam Watch reservoir carries its dam's whole card, named as the dam (the OpenStreetMap name first). A dam with a Global Dam Watch reservoir is a dot with only `source` to zoom 9, and nothing after. A dam without one puts its card on the nearest matched OpenStreetMap wall (the wall keeps its `osm_id`), or else on its point. The tiles job reads neighbour dams within twice the match distance, so every block chooses the same wall.
+
+**Window check (laptop).** The window reads already held every `base/water` row, so no new Overture read was needed. With the v2 rules, Orange gains 62 OpenStreetMap reservoirs (316 to 378) and Laos 45 (1,690 to 1,735). Against the v1 window sprouts, the only cell changes are none to reservoir: 6,665 cells in Orange and 6,795 in Laos. No dam cell changes. In Laos, 6 matched walls now carry a Global Dam Watch card.
+
+**Pilots, `30S_030E` (Kruger).**
+
+| Job | Result |
+| --- | --- |
+| `water-2026-10-seed-pilot-30s-030e-202612031139`, spot `e2-standard-4`, 22 s | 5,900 rows, 3,342,238 bytes: v1's 4,793 rows, plus 1,107 touched polygons (645 `water/water`, 440 `pond`, 22 `lake`). 9.9 s of query against v1's 4.4 s. Dams read from all 9 blocks. Written to the v2 seed path, as the full run would. |
+| `water-2026-10-sprout-pilot-30s-030e-202612031142`, spot `e2-highmem-2`, 38 s | `dams` only: 5,971 features (v1 4,933), 1,742,603 reservoir cells (v1 1,682,333, +60,270, about 37 km²), 21,603 dam cells (unchanged). The neighbours' v2 seed did not exist yet, so the edges gain a little less than the full run will. Written to scratch. |
+| `water-2026-10-tiles-pilot-30s-030e-202612031144`, spot `e2-standard-8`, 21 s | 5,969 dams and reservoirs and 3,080 works, 17,596 features, 2,458,111 bytes, zooms 2–13; the largest tile is 17,206 bytes. Written to scratch. |
+
+At zoom 13, Jones-se-Dam (`w187708468`, 0.024 km²) and Mlondozi Dam (`w518082918`, 0.088 km²) each have a reservoir polygon with its name and card, behind their walls. All 279 Global Dam Watch cards in the block are drawn once: 270 on their reservoir, 4 on an OpenStreetMap wall (Engelhard Dam among them) and 5 on their point. At zoom 9, 277 Global Dam Watch dots carry only `source`.
+
+**Revised cost, from the pilots.** For approval before the full jobs. Spot prices about $0.07 an hour for `e2-standard-4`, $0.045 for `e2-highmem-2` and $0.14 for `e2-standard-8`. The v1 runs cost $0.10 (seed), $0.13 (both sprouts) and $0.07 (archive).
+
+| Step | Work | Machine and time | Compute | Stored |
+| --- | --- | --- | --- | --- |
+| Water seed v2 | 648 blocks in 20 tasks, reading `base/water` again with the Energy dams of each block and its neighbours. The pilot took 2.3 times v1's query time; the lake-dense blocks of Canada, Scandinavia and Siberia test the most polygons. | spot `e2-standard-4`, 1.5–4 task-hours, 15–40 minutes | about $0.15–0.35 | 1.2–2 GB |
+| `dams` sprout v2 | 648 blocks, `dams` only | spot `e2-highmem-2`, 1.5–3 task-hours | about $0.08–0.15 | about 0.6 GB |
+| `water.pmtiles` v2 | 342 blocks or a few more, one Tippecanoe run | one spot `e2-standard-8`, 25–45 minutes | about $0.07–0.12 | about 0.75 GB |
+
+About $0.30–0.60 of compute in all, against $0.25–0.45 in the task file. The three pilots used about 1.5 machine-minutes, under $0.01. Keeping v1 and v2 side by side adds about $0.06 a month of storage.
+
+**Seed, all blocks.** Approved by the user on 3 December 2026 with the revised cost above. Submitted at 12:04 UTC as `water-2026-10-seed-202612031202`: 20 tasks, 648 blocks (1–172 a task), spot `e2-standard-4`, 50 GB disk, up to 3 retries a task. It writes `gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v2/`. `30S_030E` is skipped, done by the pilot.
+
+```bash
+gcloud batch jobs describe water-2026-10-seed-202612031202 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-seed-202612031202 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-seed-202612031202 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The seed job SUCCEEDED, with all 20 tasks finishing in 14 minutes of wall time. All 648 blocks have a record, and 302 of them hold data. The v2 seed has 2,185,222 rows and 1,300,661,484 bytes. That is v1's 2,102,557 rows plus 82,665 touched polygons: 51,390 `water/water`, 23,227 `pond` and 8,048 `lake`. The blocks took 3,087 task-seconds in all, and the largest peak memory was 4.9 GB.
+
+**Dams sprout, all blocks.** Submitted at 13:37 UTC as `water-2026-10-sprout-202612031335`: `--layers dams`, 20 tasks, 648 blocks (26–76 a task), spot `e2-highmem-2`. It writes `gs://nature-watch-bucket/sprouts/dams/2026-10/v2/blocks/`.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-202612031335 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-sprout-202612031335 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-202612031335 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+That first sprout SUCCEEDED in 21 minutes. It had 1,504,153 features and 3,183,800 dam cells, the same as v1, but 1,971,660,586 reservoir cells against v1's 1,037,842,486. The touch rule had made great natural lakes reservoirs, because each has a dam on its shore or at its outlet. In the 12 blocks that grew most, these lakes made up 519,000 of the 530,000 km² added: the Caspian Sea (371,800 km²), Lake Huron, Lake Tanganyika, Lake Ontario and Ladoga. Tanganyika was touched only by a sand spit, `n3599761319`, tagged as a dam. Across the whole seed, 78,141 touched polygons do not meet a Global Dam Watch reservoir:
+
+| Area | Polygons | Named as a reservoir |
+| --- | --- | --- |
+| over 100 km² | 55 | 0 |
+| 10–100 km² | 356 | 18 |
+| 1–10 km² | 2,123 | 220 |
+| under 1 km² | 75,607 | 2,264 |
+
+The user chose a cap. A touched polygon is a reservoir if it is at most 10 km², or at any size if its name matches the recipe's `reservoir_names`. The cap removes 822 of the 82,665 touched seed rows. Their dams are still drawn, and natural lakes left below the cap are for the correction mask. The cap applies when the seed is read, so the v2 seed stays as written. Its first sprout outputs were deleted.
+
+**Dams sprout, second run.** Submitted at 17:22 UTC as `water-2026-10-sprout-202612031722`, with the same plan.
+
+```bash
+gcloud batch jobs describe water-2026-10-sprout-202612031722 --location=europe-west1 --project=nature-watch-387210
+gcloud batch tasks list --job=water-2026-10-sprout-202612031722 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-sprout-202612031722 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The second sprout SUCCEEDED in 20 minutes. It has 1,503,737 features and 1,060,664,330 marked cells: 1,057,480,530 reservoir cells (v1 1,037,842,486, +19,638,044 or 1.9%) and 3,183,800 dam cells, the same as v1. No block lost reservoir cells. The largest gains are 2.5 million cells in `40N_080W` and 2.2 million in `60N_010E`. `python water/batch.py collect --layers dams` wrote `dams-2026-10.vrt`, `collection.json` and `dams-2026-10-v2.json` beside the blocks.
+
+**Tiles.** Submitted at 18:00 UTC as `water-2026-10-tiles-202612031759`: 1 task, 342 blocks, spot `e2-standard-8`. It writes `gs://nature-watch-tiles/water/2026-10/v2/water.pmtiles`.
+
+```bash
+gcloud batch jobs describe water-2026-10-tiles-202612031759 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete water-2026-10-tiles-202612031759 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Tiles run record.** The job SUCCEEDED in 36 minutes, 18:03–18:39 UTC: 1,545 s fetching seeds and writing features for 342 blocks, 565 s of Tippecanoe, peak 2.9 GB. 1,502,886 dams and reservoirs and 1,231,529 works, 5,406,330 features written. It published `water.pmtiles`, 739,823,479 bytes (v1 706,501,497), zooms 2–13, with `Cache-Control: public, max-age=31536000, immutable`. Its description names `dams-2026-10-v2` and `water-works-2026-10-v1`, and its attribution names Global Dam Watch v1.0, OpenStreetMap and Overture.
+
+| Zoom | Tiles | Bytes | Largest tile |
+| --- | --- | --- | --- |
+| 2 | 12 | 373,047 | 96,361 |
+| 3 | 31 | 621,839 | 86,181 |
+| 4 | 95 | 1,135,237 | 104,398 |
+| 5 | 275 | 2,207,857 | 80,262 |
+| 6 | 888 | 9,318,168 | 162,318 |
+| 7 | 2,695 | 16,725,094 | 112,582 |
+| 8 | 7,898 | 25,148,806 | 105,569 |
+| 9 | 22,983 | 37,490,180 | 142,505 |
+| 10 | 64,565 | 85,005,376 | 265,919 |
+| 11 | 168,559 | 119,424,603 | 198,868 |
+| 12 | 396,709 | 175,021,885 | 93,158 |
+| 13 | 846,564 | 269,917,060 | 36,851 |
+
+Every tile is under Tippecanoe's 500 KB limit.
+
+**Checks (4 December 2026).**
+
+- Cut from the v1 and v2 `dams` VRTs, the only cell changes are none to reservoir: 6,665 cells in Orange, as on the laptop, and 6,823 in Laos. Laos is 28 more than on the laptop, because the full run also reads dams beyond the window. No dam cell changes.
+- A range request for the archive answers 206, with `Access-Control-Allow-Origin` for `http://localhost:5173` and the immutable cache header.
+- Orange at zoom 13: v1 has 613 cards and v2 636. Every v1 card is still there, except 39 Global Dam Watch point cards. Each of those 39 is now on its Global Dam Watch reservoir, for example Vanderkloof Dam, with the alternative name P.K. le Roux, a height of 107 m and the year 1978. The 62 new cards are the new OpenStreetMap reservoirs (316 to 378). Two Global Dam Watch dams with neither a reservoir nor a wall keep their card on the point.
+
+**Cost of the v2 runs.** Running hours come from the task events, plus about 3 minutes of start-up for each machine:
+
+| Job | Running hours | Cost |
+| --- | --- | --- |
+| Three `30S_030E` pilots | under 0.1 | under $0.01 |
+| Seed `water-2026-10-seed-202612031202`, spot `e2-standard-4` | 1.14 | about $0.15 |
+| First dams sprout `water-2026-10-sprout-202612031335`, spot `e2-highmem-2`, outputs deleted | 2.17 | about $0.14 |
+| Second dams sprout `water-2026-10-sprout-202612031722` | 2.16 | about $0.14 |
+| Tiles `water-2026-10-tiles-202612031759`, spot `e2-standard-8` | 0.60 | about $0.09, plus about $0.01 of disk |
+
+The total is about $0.55. The scratch under `gs://nature-watch-bucket/scratch/water/` (the job code, the pilot sprout and archive, and the tiles record) is deleted, and no job or machine is left running. The estimate was $0.30–0.60, and the first sprout was the only extra run. The new objects hold about 2.6 GB: the seed 1.30 GB, the sprout 0.58 GB and the archive 0.74 GB. That costs about $0.05 a month.

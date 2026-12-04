@@ -1,0 +1,121 @@
+# Hand-edited catalog for dams and reservoirs, part of the Water layer (task 01 of the Water parcel in naturewatch-app).
+# Version 2 (task 03b): the water behind every OpenStreetMap dam, and each Global Dam Watch card drawn once.
+# Version 1 (dams-2026-10-v1.yaml) stays as published.
+# Global Dam Watch v1.0 with every OpenStreetMap dam and reservoir it lacks: a sprout on the stats grid and vector PMTiles.
+# The dataset comparison, the dam match and the sample figures are in water/README.md.
+# Classes approved by the user on 2 December 2026. water/rules.py reads the rules below.
+id: dams-2026-10-v2
+title: Dams and reservoirs, Global Dam Watch v1.0 and Overture release 2026-10-21.0
+sources:
+  gdw:
+    name: Global Dam Watch database v1.0
+    url: https://doi.org/10.6084/m9.figshare.25988293
+    release: "1.0"
+    published: 2024-07-25
+    licence: CC-BY-4.0
+    attribution: Global Dam Watch v1.0, Lehner et al. 2024 (doi:10.1038/s41597-024-03752-9)
+    layers: {dams: GDW_barriers_v1_0, reservoirs: GDW_reservoirs_v1_0}
+    # A missing number is stored as -99.
+    null_number: -99
+  overture:
+    name: Overture Maps base, infrastructure and water (OpenStreetMap)
+    url: https://docs.overturemaps.org/guides/base/
+    release: 2026-10-21.0
+    licence: ODbL-1.0
+    attribution: © OpenStreetMap contributors, Overture Maps Foundation
+period: {start: 2024-07-25, end: 2026-10-21}
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+dams:
+  # Every Global Dam Watch dam and reservoir. Every OpenStreetMap dam, of any length, and every OpenStreetMap reservoir
+  # that does not meet a Global Dam Watch reservoir, of any size: the user chose no floor, since small dams matter too.
+  osm_dams: {theme: infrastructure, subtype: water, classes: [dam]}
+  osm_reservoirs:
+    theme: water
+    subtype: reservoir
+    classes: [reservoir, basin]
+    # A water polygon, pond or lake that an OpenStreetMap dam touches is a reservoir too: OpenStreetMap often tags the
+    # water behind a dam only natural=water. Rivers stay out, since dams touch them at weirs. Chosen by the user on
+    # 3 December 2026. The seed keeps every touched one.
+    # Only a touched polygon of at most max_km2, or one whose name matches reservoir_names at any size, is a reservoir.
+    # Above 10 km² the touched polygons are mostly natural lakes with an outlet dam (the Caspian, Lake Huron, Ladoga),
+    # since Global Dam Watch holds nearly every large reservoir; 18 of 411 are named as reservoirs. Their dams are still
+    # drawn. Chosen by the user on 3 December 2026, with the correction mask for the natural lakes left below the cap.
+    touched:
+      kinds: [[water, water], [pond, pond], [lake, lake]]
+      touch_deg: 0.0001
+      max_km2: 10
+      # Case-insensitive regular expression parts, matched anywhere in the OpenStreetMap name.
+      reservoir_names: ['水库', '水庫', 'reservoir', 'represa', 'embalse', 'barragem', 'barrage', 'stausee', 'talsperre',
+                        'водохранилищ', 'baraj', 'bendungan', 'waduk', 'ダム', '저수지', 'hồ chứa', '\bdam\b']
+  # An OpenStreetMap dam within this distance of a Global Dam Watch dam is the same dam. It is still burned, as the
+  # true wall, and its name goes on the Global Dam Watch card, since Global Dam Watch keeps old names such as
+  # Hendrik Verwoerd for Gariep.
+  match_deg: 0.01
+  # The card of a Global Dam Watch dam or reservoir.
+  gdw_card:
+    gdw_id: GDW_ID
+    name: DAM_NAME
+    reservoir: RES_NAME
+    river: RIVER
+    country: COUNTRY
+    year: YEAR_DAM
+    height_m: DAM_HGT_M
+    length_m: DAM_LEN_M
+    area_km2: AREA_SKM
+    capacity_mcm: CAP_MCM
+    power_mw: POWER_MW
+    main_use: MAIN_USE
+  # The card of an OpenStreetMap dam or reservoir.
+  osm_card:
+    name: name
+    operator: source_tags['operator']
+    start_date: source_tags['start_date']
+    osm_id: osm_id
+seed:
+  gdw:
+    id: seed-dams-gdw-1.0
+    path: gs://nature-watch-bucket/seeds/dams/gdw/1.0/
+    format: geoparquet
+  infrastructure:
+    id: seed-infrastructure-overture-2026-10-21
+    path: gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/
+  water:
+    # Overture base/water, only the subtypes and classes Water keeps: version 1's rows (task 02) and the water
+    # polygons, ponds and lakes an OpenStreetMap dam touches (task 03b).
+    id: seed-water-overture-2026-10-21-v2
+    path: gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v2/
+    format: geoparquet
+sprout:
+  id: dams-2026-10-v2
+  path: gs://nature-watch-bucket/sprouts/dams/2026-10/v2/
+  # A reservoir marks the cells whose centre it holds. A dam line marks every cell it touches, a dam point the cell it
+  # falls in. The dam wins over the reservoir behind it.
+  burn: {polygons: cell_centre, lines: all_touched, points: cell}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    kind: {0: none, 1: reservoir, 2: dam}
+tiles:
+  # One archive for the Water layer, shared with water-works-2026-10-v1. Approved by the user on 2 December 2026.
+  path: gs://nature-watch-tiles/water/2026-10/v2/water.pmtiles
+  scheme: pmtiles
+  format: mvt
+  min_zoom: 2
+  max_zoom: 13
+  # Every feature is kept at every zoom (Tippecanoe -r1); the densest drop only past the tile size limit.
+  layers:
+    # A dam is a dot to point_max_zoom, carrying `source` and `name`: from min_zoom for Global Dam Watch and from
+    # osm_dot_min_zoom for OpenStreetMap, so the world view is not a carpet. From the next zoom, its shape with the
+    # card. An OpenStreetMap dam matched to a Global Dam Watch dam has no dot, and its line carries only `gdw_id`.
+    # Each Global Dam Watch card is drawn once (chosen by the user on 3 December 2026):
+    # - a dam with a Global Dam Watch reservoir is a dot with only `source`, and its card is on the reservoir;
+    # - otherwise the card is on the nearest OpenStreetMap wall matched to it, or on its point if none is.
+    dams: {point_max_zoom: 9, osm_dot_min_zoom: 7}
+    # Polygons at every zoom with `source` and `area_km2`, and the card after point_max_zoom.
+    # A Global Dam Watch reservoir carries its dam's whole card, with the OpenStreetMap name of the dam.
+    reservoirs: {card_min_zoom: 10}
