@@ -173,3 +173,25 @@ How the ranges were made:
 
 One-off compute is about $0.45–1.0. Storage is about $0.15–0.40 a month in all, most of it the water seed.
 
+
+## railways-2026-10-v1
+
+`recipes/railways-2026-10-v1.yaml` names the railways seed, sprout and tiles of the Transport layer from Overture release `2026-10-21.0`. The rules and the sample figures are in [`railways/README.md`](../railways/README.md).
+
+### Expected cost, written 4 December 2026 before any job
+
+Scaled from the task 01 sample and the Roads and Energy runs. `railways/seed.py count` gives about 1.9 million kept rows: 1,480,724 `standard_gauge`, 30,801 `narrow_gauge` and most of 400,060 `unknown` (98.5% of Gauteng's are flagged). Rail is spread through the segment files, so the seed reads the release as Roads did. Reading Overture costs this project nothing. Storage is $0.023 per GB a month.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Seed (task 02) | DuckDB reads the segment theme once, at most 72 GB, keeps the rail rows and writes GeoParquet split by 10° block | spot `e2-standard-8`, 1–2 task-hours | about $0.10–0.30 | about 0.5 GB (277 bytes a row in Gauteng) | about $0.01 |
+| Sprout (task 02) | burn `railways` per 10° block, with a VRT and STAC | spot `e2-highmem-2`, 2–4 task-hours | about $0.10–0.20 | 0.5–0.8 GB | about $0.01–0.02 |
+| Tiles (task 03) | the roads shard and merge flow with the railways encoding, top zoom 11 | spot `e2-standard-2` shards, 3–8 task-hours, plus a merge | about $0.15–0.40 | 0.2–0.6 GB | about $0.01 |
+
+How the ranges were made:
+
+- **Seed.** The roads seed read 72 GB and 353 million rows. Rail needs the same read for 0.5% of the rows, so the time is the read, not the writing.
+- **Sprout.** A block's time is mostly its 40,000 × 40,000-cell array. The Energy power-lines sprout had 266 blocks and stored 794 MB, mostly empty 512-pixel tiles at about 3 MB a block; rail meets about 250 blocks.
+- **Tiles.** Power lines took 471 shards and stored 625 MB. Rail has fewer line cells: about 1.9 million rows at 22 cells a row in Gauteng and 200 in Gabon. The windows store 1.7–2.8 bytes a rail cell in the archive.
+
+One-off compute is about $0.35–0.90, and storage about $0.03 a month.
