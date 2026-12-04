@@ -1,11 +1,11 @@
 """The Water rules, read from the two recipes, as DuckDB SQL for the sprouts and tiles and in Python for the tests.
 
 dams         Global Dam Watch dams and reservoirs, every OpenStreetMap dam, and every OpenStreetMap reservoir that
-             does not meet a Global Dam Watch reservoir. A water polygon, pond or lake an OpenStreetMap dam touches
-             is a reservoir too.
+             does not meet a Global Dam Watch reservoir. A water polygon, pond or lake an OpenStreetMap dam touches,
+             or one named as a dam or reservoir, is a reservoir too. A natural lake a dam controls is drawn as a lake.
 water-works  canals, weirs, water pipelines and wastewater ponds from OpenStreetMap.
-The recipes are the catalog: cookbook/recipes/dams-2026-10-v2.yaml and water-works-2026-10-v1.yaml.
-Version 1 of dams (dams-2026-10-v1.yaml) is published and kept; this code builds version 2.
+The recipes are the catalog: cookbook/recipes/dams-2026-10-v3.yaml and water-works-2026-10-v1.yaml.
+Versions 1 and 2 of dams are published and kept; this code builds version 3.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 RECIPES = Path(__file__).resolve().parents[1] / "cookbook" / "recipes"
-DAMS_RECIPE = RECIPES / "dams-2026-10-v2.yaml"
+DAMS_RECIPE = RECIPES / "dams-2026-10-v3.yaml"
 WORKS_RECIPE = RECIPES / "water-works-2026-10-v1.yaml"
 
 
@@ -37,7 +37,47 @@ _touched = _dams["osm_reservoirs"]["touched"]
 TOUCHED_KINDS = [tuple(k) for k in _touched["kinds"]]
 TOUCH_DEG = _touched["touch_deg"]
 TOUCH_MAX_KM2 = _touched["max_km2"]
-RESERVOIR_NAMES = "(?i)(" + "|".join(_touched["reservoir_names"]) + ")"
+_names = _dams["osm_reservoirs"]["names"]
+POND_MAX_KM2 = _names["pond_max_km2"]
+_LETTER = r"[\p{L}\p{M}]"
+
+
+def word_pattern(words: list[str]) -> str:
+    """An RE2 pattern for whole words between non-letters, `*` standing for letters. RE2's \\b is ASCII only."""
+    import re
+
+    alts = "|".join(re.escape(w).replace(r"\*", f"{_LETTER}*") for w in words)
+    return f"(?i)(?:^|[^\\p{{L}}\\p{{M}}])(?:{alts})(?:$|[^\\p{{L}}\\p{{M}}])"
+
+
+def part_pattern(parts: list[str]) -> str:
+    """An RE2 pattern for parts matched anywhere, for scripts written without spaces."""
+    import re
+
+    return "(?i)(?:" + "|".join(re.escape(p) for p in parts) + ")"
+
+
+RESERVOIR_WORDS = word_pattern(_names["reservoir_words"])
+RESERVOIR_PARTS = part_pattern(_names["reservoir_parts"])
+POND_WORDS = word_pattern(_names["pond_words"])
+# The not_words, as a pattern whose matches are cut from a name before the words are matched.
+NOT_WORDS = word_pattern(_names["not_words"])
+
+
+def kept_name(name: str = "name") -> str:
+    """The name with the not_words cut out, each replaced by a space so the words around them stay apart."""
+    return f"regexp_replace(coalesce({name}, ''), '{NOT_WORDS}', ' ', 'g')"
+
+
+def reservoir_named(name: str = "name") -> str:
+    """The name says dam or reservoir: a reservoir word or part, at any size."""
+    kept = kept_name(name)
+    return f"(regexp_matches({kept}, '{RESERVOIR_WORDS}') OR regexp_matches({kept}, '{RESERVOIR_PARTS}'))"
+
+
+def pond_named(name: str = "name") -> str:
+    """The name has a pond word, which counts up to POND_MAX_KM2."""
+    return f"regexp_matches({kept_name(name)}, '{POND_WORDS}')"
 KM_PER_DEG = 111.32
 GDW_CARD = dict(_dams["gdw_card"])
 OSM_CARD = dict(_dams["osm_card"])
@@ -94,19 +134,61 @@ def area_km2(geometry: str = "geometry") -> str:
 
 
 def touched_reservoir_where() -> str:
-    """A touchable row that is a reservoir once a dam touches it: at most TOUCH_MAX_KM2, or named as a reservoir."""
-    named = f"regexp_matches(coalesce({OSM_CARD['name']}, ''), '{RESERVOIR_NAMES}')"
-    return f"({touchable_where()} AND ({area_km2()} <= {TOUCH_MAX_KM2} OR {named}))"
+    """A touchable row that is a reservoir once a dam touches it: at most TOUCH_MAX_KM2. A larger one counts only
+    when it is named as a reservoir (named_where)."""
+    return f"({touchable_where()} AND {area_km2()} <= {TOUCH_MAX_KM2})"
+
+
+def name_listed() -> str:
+    """The name has a reservoir word or part, or a pond word, at any size: the seed keeps these rows."""
+    return f"({reservoir_named(OSM_CARD['name'])} OR {pond_named(OSM_CARD['name'])})"
+
+
+def named_where() -> str:
+    """A touchable row that is a reservoir by its name, touched or not: a reservoir word or part at any size, or a
+    pond word up to POND_MAX_KM2."""
+    name = OSM_CARD["name"]
+    return (f"({touchable_where()} AND ({reservoir_named(name)} "
+            f"OR ({pond_named(name)} AND {area_km2()} <= {POND_MAX_KM2})))")
 
 
 def osm_reservoir_where() -> str:
-    """The rows that may be OpenStreetMap reservoirs: tagged, or touchable within the cap. In a seed, every touchable
-    row is touched; the seed keeps the ones over the cap too, so the cap can change without a new seed."""
-    return f"({tagged_where()} OR {touched_reservoir_where()})"
+    """The rows that may be OpenStreetMap reservoirs: tagged, touchable within the cap, or named. In a seed, every
+    touchable row is touched or has a listed name; the seed keeps the ones over a cap too, so a cap can change without
+    a new seed. A touchable row within the cap that is not named still needs a dam to touch it (dams_query)."""
+    return f"({tagged_where()} OR {touched_reservoir_where()} OR {named_where()})"
+
+
+_lakes = _dams["natural_lakes"]
+NATURAL_LAKE_SHARE = _lakes["osm_reservoir_share"]
+
+
+def natural_lakes_query(gdw_reservoirs: str, water: str) -> str:
+    """The Global Dam Watch reservoirs drawn as lakes, with GDW_ID and the share of their area that OpenStreetMap
+    tags as a reservoir: a natural lake a dam controls, unless that share is at least NATURAL_LAKE_SHARE or its
+    reservoir name (RES_NAME) says reservoir. The dam names are not read: nearly every one says dam.
+    `water` must hold every tagged OpenStreetMap reservoir the lakes meet."""
+    g = GDW_CARD
+    names = f"coalesce(gr.{g['reservoir']}, '')"
+    return f"""
+        WITH gr AS (
+            SELECT {g['gdw_id']} AS gdw_id, {names} AS names, ST_MakeValid(geometry) AS geometry
+            FROM {gdw_reservoirs} gr WHERE {_lakes['field']} IN ({quoted(_lakes['values'])})
+        ),
+        osm AS (SELECT ST_MakeValid(geometry) AS geometry FROM {water} WHERE {tagged_where()}),
+        share AS (
+            SELECT gr.gdw_id, any_value(gr.names) AS names,
+                   coalesce(sum(ST_Area(ST_Intersection(osm.geometry, gr.geometry))), 0) / any_value(ST_Area(gr.geometry)) AS share
+            FROM gr LEFT JOIN osm ON ST_Intersects(osm.geometry, gr.geometry) GROUP BY gr.gdw_id
+        )
+        SELECT gdw_id AS {g['gdw_id']}, round(share, 3) AS share FROM share
+        WHERE share < {NATURAL_LAKE_SHARE} AND NOT {reservoir_named('names')}
+    """
 
 
 def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_match: str | None = None,
-               match: bool = True, home: bool = False, touch: bool = True, gdw_reservoir_ids: str | None = None) -> str:
+               match: bool = True, home: bool = False, touch: bool = True, gdw_reservoir_ids: str | None = None,
+               natural_lakes: str | None = None) -> str:
     """Every kept dam and reservoir with its kind, source, value, card and geometry. Sources are table expressions.
 
     An OpenStreetMap dam near a Global Dam Watch dam is kept as a line, without a card of its own (it has gdw_id),
@@ -119,6 +201,12 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_m
     touched ones already, so the sprout and tiles jobs pass `touch=False`.
     `gdw_reservoir_ids` lists the Global Dam Watch reservoirs (column GDW_ID) for `shown`: the tiles job passes all of
     them, since a dam's reservoir may be stored in another block. By default `gdw_reservoirs`.
+    `natural_lakes` lists (GDW_ID) the Global Dam Watch reservoirs drawn as lakes (natural_lakes_query): they are not
+    written, their dam carries its card on a wall or point, and OpenStreetMap water that meets them is still dropped.
+    Names are borrowed between a dam and its water: an unnamed OpenStreetMap wall takes the name of the largest named
+    water it touches, an unnamed OpenStreetMap reservoir that of the nearest named wall touching it, and a Global Dam
+    Watch card without a name that of the largest named OpenStreetMap water its reservoir meets, then the name its
+    matched wall borrowed.
     """
     h = ", home" if home else ""
     osm_dams = _dams["osm_dams"]
@@ -140,12 +228,18 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_m
     )
     # A Global Dam Watch card is named for the dam, with the OpenStreetMap name of a matched wall first: Global Dam
     # Watch keeps old names. A reservoir carries its dam's card.
-    gdw_name = (f"coalesce(n.name, {gdw_value('gd.' + g['name'])}, {gdw_value('gd.' + g['reservoir'])}) AS name, "
+    gdw_name = (f"coalesce(n.name, {gdw_value('gd.' + g['name'])}, {gdw_value('gd.' + g['reservoir'])}, gw.name, n.borrowed) AS name, "
                 f"CASE WHEN n.name IS NOT NULL THEN {gdw_value('gd.' + g['name'])} END AS alt_name")
+    gdw_joins = (f"LEFT JOIN osm_name n ON n.matched = gd.{g['gdw_id']} "
+                 f"LEFT JOIN gdw_water gw ON gw.gdw_id = gd.{g['gdw_id']}")
+    lakes = natural_lakes or f"(SELECT NULL::INTEGER AS {g['gdw_id']} WHERE false)"
     return f"""
         WITH gd AS (SELECT * FROM {gdw_dams}),
-        gr AS (SELECT * FROM {gdw_reservoirs}),
-        res_ids AS (SELECT {g['gdw_id']} AS gdw_id FROM {gdw_reservoir_ids or 'gr'}),
+        gr_all AS (SELECT * FROM {gdw_reservoirs}),
+        lake_ids AS (SELECT {g['gdw_id']} AS gdw_id FROM {lakes}),
+        gr AS (SELECT * FROM gr_all WHERE {g['gdw_id']} NOT IN (SELECT gdw_id FROM lake_ids)),
+        res_ids AS (SELECT {g['gdw_id']} AS gdw_id FROM {gdw_reservoir_ids or 'gr'}
+                    WHERE {g['gdw_id']} NOT IN (SELECT gdw_id FROM lake_ids)),
         od AS (
             SELECT row_number() OVER () AS od_row, {o['name']} AS name, osm_id, source_tags, geometry{h} FROM {infra}
             WHERE subtype = '{osm_dams['subtype']}' AND class IN ({quoted(osm_dams['classes'])})
@@ -166,38 +260,68 @@ def dams_query(infra: str, water: str, gdw_dams: str, gdw_reservoirs: str, gdw_m
             ) WHERE n = 1
         ),
         wr AS (
-            SELECT row_number() OVER () AS ow_row, *, {tagged_where()} AS tagged FROM {water} WHERE {osm_reservoir_where()}
+            SELECT row_number() OVER () AS ow_row, *, {tagged_where()} AS tagged, {named_where()} AS named
+            FROM {water} WHERE {osm_reservoir_where()}
         ),
         ow_touch AS ({f"""
-            SELECT DISTINCT wr.ow_row FROM wr JOIN od ON ST_DWithin(od.geometry, wr.geometry, {TOUCH_DEG}) WHERE NOT wr.tagged""" if touch else "SELECT ow_row FROM wr"}
+            SELECT DISTINCT wr.ow_row FROM wr JOIN od ON ST_DWithin(od.geometry, wr.geometry, {TOUCH_DEG})
+            WHERE NOT wr.tagged AND NOT wr.named""" if touch else "SELECT ow_row FROM wr"}
         ),
         ow AS (
-            SELECT * EXCLUDE (tagged) FROM wr WHERE tagged OR ow_row IN (SELECT ow_row FROM ow_touch)
+            SELECT * EXCLUDE (tagged, named) FROM wr WHERE tagged OR named OR ow_row IN (SELECT ow_row FROM ow_touch)
         ),
         ow_met AS (
-            SELECT DISTINCT ow.ow_row FROM ow JOIN {gdw_match or gdw_reservoirs} gm ON ST_Intersects(gm.geometry, ow.geometry)
+            SELECT DISTINCT ow.ow_row FROM ow JOIN {gdw_match or 'gr_all'} gm ON ST_Intersects(gm.geometry, ow.geometry)
+        ),
+        -- Borrowed names. A tie goes to the lowest osm_id, so every block that reads the same rows chooses alike.
+        wall_water AS (
+            SELECT od_row, name FROM (
+                SELECT od.od_row, ow.{o['name']} AS name, row_number() OVER (
+                    PARTITION BY od.od_row ORDER BY ST_Area(ow.geometry) DESC, ow.osm_id) AS n
+                FROM od JOIN ow ON ST_DWithin(od.geometry, ow.geometry, {TOUCH_DEG})
+                WHERE od.name IS NULL AND ow.{o['name']} IS NOT NULL
+            ) WHERE n = 1
+        ),
+        water_wall AS (
+            SELECT ow_row, name FROM (
+                SELECT ow.ow_row, od.name, row_number() OVER (
+                    PARTITION BY ow.ow_row ORDER BY ST_Distance(od.geometry, ow.geometry), od.osm_id) AS n
+                FROM ow JOIN od ON ST_DWithin(od.geometry, ow.geometry, {TOUCH_DEG})
+                WHERE ow.{o['name']} IS NULL AND od.name IS NOT NULL
+            ) WHERE n = 1
+        ),
+        gdw_water AS (
+            SELECT gdw_id, name FROM (
+                SELECT gm.{g['gdw_id']} AS gdw_id, ow.{o['name']} AS name, row_number() OVER (
+                    PARTITION BY gm.{g['gdw_id']} ORDER BY ST_Area(ow.geometry) DESC, ow.osm_id) AS n
+                FROM gr_all gm JOIN ow ON ST_Intersects(gm.geometry, ow.geometry) WHERE ow.{o['name']} IS NOT NULL
+            ) WHERE n = 1
         ),
         osm_name AS (
-            SELECT matched, min(name) AS name FROM od_match WHERE matched IS NOT NULL AND name IS NOT NULL GROUP BY 1
+            SELECT m.matched, min(m.name) AS name, min(ww.name) AS borrowed
+            FROM od_match m LEFT JOIN wall_water ww USING (od_row)
+            WHERE m.matched IS NOT NULL AND (m.name IS NOT NULL OR ww.name IS NOT NULL) GROUP BY 1
         )
         SELECT 'dam' AS kind, 'gdw' AS source, {gdw_name}, {gdw_cols()}, NULL AS osm_id, gd.geometry,
                CASE WHEN gd.{g['gdw_id']} IN (SELECT gdw_id FROM res_ids) THEN 'reservoir'
                     WHEN gd.{g['gdw_id']} IN (SELECT matched FROM card_wall) THEN 'wall' ELSE 'point' END AS shown{', gd.home' if home else ''}
-        FROM gd LEFT JOIN osm_name n ON n.matched = gd.{g['gdw_id']}
+        FROM gd {gdw_joins}
         UNION ALL BY NAME
         SELECT 'reservoir' AS kind, 'gdw' AS source, {gdw_name}, {gdw_cols()}, NULL AS osm_id, gd.geometry{', gd.home' if home else ''}
-        FROM gr gd LEFT JOIN osm_name n ON n.matched = gd.{g['gdw_id']}
+        FROM gr gd {gdw_joins}
         UNION ALL BY NAME
         SELECT 'dam' AS kind, 'gdw' AS source, {gdw_name}, {gdw_cols()}, w.osm_id, w.geometry, 'wall' AS shown{', w.home' if home else ''}
         FROM card_wall c JOIN od_match w ON w.od_row = c.od_row JOIN gd ON gd.{g['gdw_id']} = c.matched
-        LEFT JOIN osm_name n ON n.matched = gd.{g['gdw_id']}
+        {gdw_joins}
         UNION ALL BY NAME
         SELECT 'dam' AS kind, 'osm' AS source, name, NULL AS alt_name, {osm_cols}, osm_id, geometry, matched AS gdw_id,
                CASE WHEN matched IS NULL THEN 'own' ELSE 'matched' END AS shown{h}
-        FROM od_match WHERE od_row NOT IN (SELECT od_row FROM card_wall)
+        FROM (SELECT m.* REPLACE (coalesce(m.name, ww.name) AS name) FROM od_match m LEFT JOIN wall_water ww USING (od_row))
+        WHERE od_row NOT IN (SELECT od_row FROM card_wall)
         UNION ALL BY NAME
         SELECT 'reservoir' AS kind, 'osm' AS source, {o['name']} AS name, NULL AS alt_name, {osm_cols}, NULL::INTEGER AS gdw_id, osm_id, geometry{h}
-        FROM ow WHERE ow_row NOT IN (SELECT ow_row FROM ow_met)
+        FROM (SELECT ow.* REPLACE (coalesce(ow.{o['name']}, wl.name) AS {o['name']}) FROM ow LEFT JOIN water_wall wl USING (ow_row))
+        WHERE ow_row NOT IN (SELECT ow_row FROM ow_met)
     """
 
 

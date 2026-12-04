@@ -43,12 +43,17 @@ LAYERS = {
 def window_sources(name: str) -> dict[str, str]:
     files = {"infra": DATA / "infra" / f"{name}.parquet", "water": DATA / "basewater" / f"{name}.parquet",
              "gdw_dams": DATA / "gdw" / f"{name}-barriers.parquet", "gdw_reservoirs": DATA / "gdw" / f"{name}-reservoirs.parquet"}
-    return {k: f"read_parquet('{v}')" for k, v in files.items()}
+    out = {k: f"read_parquet('{v}')" for k, v in files.items()}
+    lakes = DATA / "natural-lakes.parquet"  # python water/batch.py lakes
+    if lakes.exists():
+        out["natural_lakes"] = f"read_parquet('{lakes}')"
+    return out
 
 
 def query(layer: str, sources: dict[str, str]) -> str:
     if layer == "dams":
-        return rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"])
+        return rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"],
+                                natural_lakes=sources.get("natural_lakes"))
     return rules.works_query(sources["infra"], sources["water"])
 
 
@@ -150,6 +155,8 @@ def block_sources(con, infra: list[str], water: list[str], gdw: dict[str, str], 
         "gdw_dams": f"(SELECT * FROM read_parquet('{gdw['barriers']}') WHERE {where})",
         "gdw_reservoirs": f"(SELECT * FROM read_parquet('{gdw['reservoirs']}') WHERE {where})",
     }
+    if gdw.get("lakes"):
+        out["natural_lakes"] = f"read_parquet('{gdw['lakes']}')"
     extent = con.execute(
         f"SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax) FROM {out['water']} "
         f"WHERE {rules.osm_reservoir_where()}"
@@ -163,10 +170,12 @@ def block_sources(con, infra: list[str], water: list[str], gdw: dict[str, str], 
 
 def block_query(layer: str, sources: dict[str, str]) -> str:
     """The burned features of one block: only kind, value and geometry, without the card's dam match.
-    The seed holds only the water polygons, ponds and lakes a dam touches, so the touch is not tested again."""
+    The seed holds only the water polygons, ponds and lakes a dam touches or that are named, so the touch is not
+    tested again."""
     if layer == "dams":
         inner = rules.dams_query(sources["infra"], sources["water"], sources["gdw_dams"], sources["gdw_reservoirs"],
-                                 gdw_match=sources["gdw_match"], match=False, touch=False)
+                                 gdw_match=sources["gdw_match"], match=False, touch=False,
+                                 natural_lakes=sources.get("natural_lakes"))
     else:
         inner = rules.works_query(sources["infra"], sources["water"])
     return f"SELECT kind, {rules.value_sql(LAYERS[layer]['values'])} AS value, geometry FROM ({inner})"

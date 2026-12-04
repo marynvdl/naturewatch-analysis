@@ -34,6 +34,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "cropland-2024.yaml",
         "dams-2026-10-v1.yaml",
         "dams-2026-10-v2.yaml",
+        "dams-2026-10-v3.yaml",
         "places-ecoregions.yaml",
         "places-protected-areas.yaml",
         "places-recognitions.yaml",
@@ -251,24 +252,34 @@ def test_the_energy_recipes_share_the_release_seed_and_grid():
 
 def test_the_water_recipes_share_the_seeds_grid_and_archive():
     recipes = dict(load_recipes())
-    v1, dams, works = recipes["dams-2026-10-v1.yaml"], recipes["dams-2026-10-v2.yaml"], recipes["water-works-2026-10-v1.yaml"]
-    for recipe in (v1, dams, works):
+    v1, v2, works = recipes["dams-2026-10-v1.yaml"], recipes["dams-2026-10-v2.yaml"], recipes["water-works-2026-10-v1.yaml"]
+    dams = recipes["dams-2026-10-v3.yaml"]
+    for recipe in (v1, v2, dams, works):
         assert recipe["id"] == recipe["sprout"]["id"]
         assert recipe["grid"] == {"crs": "EPSG:4326", "pixel_size_deg": 0.00025, "origin": [-180, 90], "dtype": "uint8"}
         assert recipe["seed"]["infrastructure"]["path"] == "gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/"
-    # Version 1 stays as published. Version 2 (task 03b) adds the water behind dams: a new seed, dams sprout and archive.
+    # Versions 1 and 2 stay as published. Version 2 (task 03b) adds the water behind dams, version 3 (task 03c) the water
+    # named as a dam and the natural lakes: each a new seed, dams sprout and archive.
     assert v1["seed"]["water"]["path"] == works["seed"]["water"]["path"] == "gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/"
-    assert dams["seed"]["water"]["path"] == "gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v2/"
+    assert v2["seed"]["water"]["path"] == "gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v2/"
+    assert dams["seed"]["water"]["path"] == "gs://nature-watch-bucket/seeds/water/overture/2026-10-21.0/v3/"
     assert v1["tiles"]["path"] == "gs://nature-watch-tiles/water/2026-10/v1/water.pmtiles"
-    assert dams["tiles"]["path"] == works["tiles"]["path"] == "gs://nature-watch-tiles/water/2026-10/v2/water.pmtiles"
+    assert v2["tiles"]["path"] == "gs://nature-watch-tiles/water/2026-10/v2/water.pmtiles"
+    assert dams["tiles"]["path"] == works["tiles"]["path"] == "gs://nature-watch-tiles/water/2026-10/v3/water.pmtiles"
     assert {k: v for k, v in dams.items() if k not in ("id", "seed", "sprout", "tiles", "dams")} == \
         {k: v for k, v in v1.items() if k not in ("id", "seed", "sprout", "tiles", "dams")}
     touched = dams["dams"]["osm_reservoirs"]["touched"]
     assert {k: touched[k] for k in ("kinds", "touch_deg", "max_km2")} == \
         {"kinds": [["water", "water"], ["pond", "pond"], ["lake", "lake"]], "touch_deg": 0.0001, "max_km2": 10}
-    assert "водохранилищ" in touched["reservoir_names"] and "\\bdam\\b" in touched["reservoir_names"]
+    assert "водохранилищ" in v2["dams"]["osm_reservoirs"]["touched"]["reservoir_names"]
+    names = dams["dams"]["osm_reservoirs"]["names"]
+    assert {"dam", "tank", "açude*", "spaarbekken*"} <= set(names["reservoir_words"]) and "水库" in names["reservoir_parts"]
+    assert names["pond_max_km2"] == 10 and "étang*" in names["pond_words"] and "beaver dam*" in names["not_words"]
+    assert not {"lake", "meer", "pond", "waterhole"} & set(names["reservoir_words"] + names["pond_words"])
+    assert dams["dams"]["natural_lakes"] == {"field": "LAKE_CTRL", "values": ["Yes"], "osm_reservoir_share": 0.5}
     assert v1["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/dams/2026-10/v1/"
-    assert dams["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/dams/2026-10/v2/"
+    assert v2["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/dams/2026-10/v2/"
+    assert dams["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/dams/2026-10/v3/"
     assert dams["sources"]["gdw"]["licence"] == "CC-BY-4.0"
     assert dams["sources"]["overture"]["release"] == works["source"]["release"] == "2026-10-21.0"
     assert works["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/water-works/2026-10/v1/"
