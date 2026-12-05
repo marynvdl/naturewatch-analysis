@@ -121,3 +121,49 @@ Made by the user on 5 December 2026, after the comparison above:
 | Archive wall time, peak memory | 1.2 s, 96 MB | 0.6 s, 89 MB |
 
 Renders are in `data/mines/renders/`: `sample-<window>-z{4,8,13}.png`, and `sample-<window>-z8-<year>.png` with the year filter.
+
+## Task 02
+
+The seed and the sprout run as Batch jobs from `mines/batch.py`; its docstring has the commands. Tang and dated Xu were written whole on the laptop (`python mines/seed.py satellite --upload`) to `gs://nature-watch-bucket/seeds/mines/2026-10/v1/sources/`: `tang.parquet` 124,232,036 bytes, 74,548 rows; `xu.parquet` 33,357,095 bytes, 74,726 rows, 63,382 dated. The land-use footers are in `data/mines/footers-land-use.json` (242 blocks).
+
+### Jobs
+
+| Job | What | Output | Status / cancel |
+| --- | --- | --- | --- |
+| `mines-2026-10-seed-pilot-20s-020e-30s-020e-202612051417` | seed pilot, 20S_020E and 30S_020E | `gs://nature-watch-bucket/seeds/mines/2026-10/v1/` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+| `mines-2026-10-sprout-pilot-20s-020e-30s-020e-202612051420` | sprout pilot, 20S_020E and 30S_020E | `gs://nature-watch-bucket/scratch/mines/pilot/` | as above |
+| `mines-2026-10-seed-202612051439` | seed, 648 blocks in 20 tasks, spot `e2-standard-4` | `gs://nature-watch-bucket/seeds/mines/2026-10/v1/` | as above |
+| `mines-2026-10-sprout-202612051449` | sprout, 648 blocks in 20 tasks, spot `e2-highmem-2` | `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/blocks/` | as above |
+
+### Pilot, 5 December 2026
+
+| Block | Seed rows (dated) | Seed bytes | Seed time, peak | Sprout features | Marked cells (dated) | COG bytes | Sprout time, peak |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | --- |
+| 20S_020E | 2,216 (1,583) | 1,294,890 | 8.2 s, 1.04 GB | 2,222 | 1,467,642 (1,322,060) | 3,730,903 | 59.7 s, 8.50 GB |
+| 30S_020E | 7,401 (4,796) | 2,986,730 | 11.6 s, 1.05 GB | 7,405 | 5,808,144 (5,163,943) | 4,256,547 | 59.3 s, 8.50 GB |
+
+The seed job ran 23 s of tasks (67 s with start-up), the sprout job 68 s (133 s). The two blocks read 102 MB of land use (19 row groups).
+
+**Window check.** Katanga, wholly in 20S_020E, matches task 01 cell for cell: 439,419 marked cells, 370,695 dated, every `sources` and `since` value the same. Mpumalanga west of 30°E (in 30S_020E): 1,878,678 cells against task 01's 1,879,695; 1,848 cells differ, all between 29.992 and 30°E. They belong to six footprints centred east of 30°E, in 30S_030E, which the pilot did not seed; the full run reads every neighbour.
+
+**Revised estimate.** Seed: about 0.2 s a MB of land use read, so the 18.9 GB is about one task-hour, plus the densest European blocks (5.5 million rows) and 648 block starts: 1–2 task-hours of spot `e2-standard-4`, about $0.08–0.15. Sprout: about 60 s a block with features in reach, 400–500 such blocks, so 7–9 task-hours of spot `e2-highmem-2` at 8.5 GB peak, about $0.35–0.45, and 3.7–4.3 MB a block, 1.5–2.2 GB stored (about $0.04–0.05 a month). One-off about $0.45–0.60, within the task 01 estimate of $0.35–0.75.
+
+### Run record, 5 December 2026
+
+| | Seed | Sprout |
+| --- | --- | --- |
+| Job | `mines-2026-10-seed-202612051439` | `mines-2026-10-sprout-202612051449` |
+| Tasks | 20 on spot `e2-standard-4`, all succeeded | 20 on spot `e2-highmem-2`, 100 GB `pd-standard`, all succeeded |
+| Wall time | 7 min 21 s (14:40–14:48 UTC) | 43 min 49 s (14:50–15:34 UTC) |
+| Task-hours | 0.67 (2,171 s of block work) | 4.67 (16,611 s of block work, 95 s of seed fetches) |
+| Peak memory | 2.99 GB | 8.67 GB |
+| Blocks with data | 297 of 648 | 297 of 648 |
+| Output | 430,343 rows, 144,930 dated; 270,871,867 bytes of blocks; 428,614,531 bytes with `sources/` and records | 431,041 features burned (neighbours read twice), 228,242,630 marked cells, 159,868,869 dated; 1,073,868,601 bytes of COGs; 1,074,433,040 bytes with the VRT and STAC files |
+
+Rows by source and kind: OSM quarry 222,987, Xu 74,726, Tang 74,548, OSM other landfill 56,307, OSM mine waste 1,626, OSM ash 149. The quarry and landfill totals equal the release's class counts in task 01, so every polygon was kept.
+
+The sprout is `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/`: COGs under `blocks/`, `mines-2026-10.vrt` with bands `sources` and `since` and no nodata, `collection.json` and `mines-2026-10-v1.json`. Not registered in `sprouts`.
+
+**Cost.** At spot prices of about $0.07 an hour for `e2-standard-4` and $0.045 for `e2-highmem-2`: seed about $0.05, sprout about $0.21 and about $0.01 of disk, pilots under $0.01. About $0.27 in all, under the revised estimate of $0.45–0.60: the sprout's empty and sparse blocks finished faster than the pilot's full ones. Storage: 0.43 GB of seed and 1.07 GB of sprout, about $0.035 a month.
+
+**Check.** Cut from the global blocks, Katanga matches task 01 cell for cell (439,419 marked, 370,695 dated) and in its seed rows by source and kind. Mpumalanga matches in every `sources` value (2,030,418 cells) and in its seed rows, except that 7 cells are dated 1990 that task 01 left undated: one mine-waste footprint and one Tang footprint meet a Xu polygon outside the window, which task 01 did not read. The pilot's scratch objects are deleted.

@@ -38,12 +38,20 @@ BITS = rules.BITS
 COLUMNS = ("source", "source_id", "kind", "name", "operator", "resource", "since", "status", "area_km2")
 
 
-def features_query(tang: str, xu: str, landuse: str) -> str:
+def xu_dated(xu: str) -> str:
+    """Xu polygons with their year table joined, as the rows the features query reads: Row, status, since, geometry."""
+    return f"(SELECT Row, status, {rules.since_sql()} AS since, geometry FROM {xu})"
+
+
+def features_query(tang: str, xu: str, landuse: str, xu_all: str | None = None) -> str:
+    """The seed rows of a window or block. `tang` has OBJECTID and geometry; `xu` and `xu_all` have Row, status, since
+    and geometry, `xu_all` every Xu polygon a footprint may meet (by default `xu`); `landuse` is an Overture read."""
+    xu_all = xu_all or xu
     return f"""
         WITH xu AS (
             SELECT 'xu' AS source, Row::VARCHAR AS source_id, 'mine' AS kind, NULL::VARCHAR AS name,
-                   NULL::VARCHAR AS operator, NULL::VARCHAR AS resource, {rules.since_sql()} AS since, status::INTEGER AS status,
-                   geometry FROM {xu}
+                   NULL::VARCHAR AS operator, NULL::VARCHAR AS resource, since::INTEGER AS since,
+                   status::INTEGER AS status, geometry FROM {xu}
         ),
         others AS (
             SELECT 'tang' AS source, OBJECTID::VARCHAR AS source_id, 'mine' AS kind, NULL::VARCHAR AS name,
@@ -53,11 +61,13 @@ def features_query(tang: str, xu: str, landuse: str) -> str:
             FROM ({rules.osm_query(landuse)})
         ),
         dated AS (
-            SELECT o.*, (SELECT min(x.since) FROM xu x WHERE ST_Intersects(o.geometry, x.geometry)) AS since,
+            SELECT o.*, (SELECT min(x.since) FROM {xu_all} x WHERE ST_Intersects(o.geometry, x.geometry))::INTEGER AS since,
                    NULL::INTEGER AS status
             FROM others o
         )
-        SELECT {', '.join(COLUMNS[:-1])}, round(ST_Area_Spheroid(geometry) / 1e6, 4) AS area_km2, geometry
+        SELECT {', '.join(COLUMNS[:-1])}, round(ST_Area_Spheroid(geometry) / 1e6, 4) AS area_km2,
+               {{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)}} AS bbox,
+               geometry
         FROM (SELECT * FROM xu UNION ALL BY NAME SELECT * FROM dated)
     """
 
@@ -66,7 +76,7 @@ def command_features(name: str) -> list:
     con = roads_seed.connect()
     windows = DATA / "windows"
     tang = f"read_parquet('{windows / f'tang-{name}.parquet'}')"
-    xu = f"read_parquet('{windows / f'xu-{name}.parquet'}')"
+    xu = xu_dated(f"read_parquet('{windows / f'xu-{name}.parquet'}')")
     landuse = f"read_parquet('{DATA / 'landuse' / f'{name}.parquet'}')"
     dest = DATA / "features" / f"{name}.parquet"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -87,31 +97,43 @@ def grid_dataset(bounds):
     return target
 
 
-def burn(con, query: str, bounds, value_sql: str, work: Path) -> np.ndarray:
-    """Rasterize `query`'s rows with `value_sql` as the value, in the query's order, so the last row written wins."""
+def burn(con, query: str, bounds, value_sql: str, work: Path) -> np.ndarray | None:
+    """Rasterize `query`'s rows with `value_sql` as the value, in the query's order, so the last row written wins.
+    None when the query has no row."""
     src = work / "burn.fgb"
     src.unlink(missing_ok=True)
+    if not con.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]:
+        return None
+    con.execute(f"COPY (SELECT {value_sql} AS value, geometry FROM ({query})) TO '{src}' "
+                f"(FORMAT GDAL, DRIVER 'FlatGeobuf', LAYER_CREATION_OPTIONS 'SPATIAL_INDEX=NO')")
     target = grid_dataset(bounds)
-    if con.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]:
-        con.execute(f"COPY (SELECT {value_sql} AS value, geometry FROM ({query})) TO '{src}' "
-                    f"(FORMAT GDAL, DRIVER 'FlatGeobuf', LAYER_CREATION_OPTIONS 'SPATIAL_INDEX=NO')")
-        vector = gdal.OpenEx(str(src), gdal.OF_VECTOR)
-        gdal.Rasterize(target, vector, options=gdal.RasterizeOptions(
-            layers=[vector.GetLayer(0).GetName()], attribute="value", allTouched=False))
-        vector = None
-    return target.GetRasterBand(1).ReadAsArray()
+    vector = gdal.OpenEx(str(src), gdal.OF_VECTOR)
+    gdal.Rasterize(target, vector, options=gdal.RasterizeOptions(
+        layers=[vector.GetLayer(0).GetName()], attribute="value", allTouched=False))
+    vector = None
+    values = target.GetRasterBand(1).ReadAsArray()
+    target = None
+    src.unlink(missing_ok=True)
+    return values
 
 
 def burn_features(con, features: str, bounds, work: Path) -> tuple[np.ndarray, np.ndarray]:
-    sources = None
+    """The `sources` and `since` bands. A 10° block is 40,000 × 40,000 cells, so each pass is combined in place."""
+    _, _, cols, rows = roads_sprout.snapped(bounds, PIXEL, ORIGIN)
+    sources = np.zeros((rows, cols), dtype=np.uint8)
     for (source, kind), bit in BITS.items():
         where = f"source = '{source}'" + (f" AND kind = '{kind}'" if kind else "")
         mask = burn(con, f"SELECT geometry FROM {features} WHERE {where}", bounds, "1", work)
-        sources = mask * bit if sources is None else sources | (mask * bit)
+        if mask is not None:
+            np.multiply(mask, bit, out=mask)
+            np.bitwise_or(sources, mask, out=sources)
+            del mask
     # Latest first, so the earliest year is written last and wins.
     since = burn(con, f"SELECT since, geometry FROM {features} WHERE since IS NOT NULL ORDER BY since DESC",
                  bounds, f"since - {rules.SINCE_OFFSET}", work)
-    return sources.astype(np.uint8), since.astype(np.uint8)
+    if since is None:
+        since = np.zeros((rows, cols), dtype=np.uint8)
+    return sources, since
 
 
 def write_cog(sources: np.ndarray, since: np.ndarray, bounds, dest: Path) -> int:

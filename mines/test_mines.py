@@ -99,3 +99,42 @@ def test_sources_and_since_bands_on_a_fixture(con, tmp_path):
 def test_bits_cover_every_source_and_group_once():
     assert sorted(rules.BITS.values()) == [1, 2, 4, 8, 16, 32]
     assert {k for _, k in rules.BITS if k} == set(rules.OSM_GROUPS)
+
+
+_bspec = importlib.util.spec_from_file_location("mines_batch", HERE / "batch.py")
+batch = importlib.util.module_from_spec(_bspec)
+_bspec.loader.exec_module(batch)
+
+
+def test_a_pilot_plan_runs_each_block_as_its_own_task():
+    plan = batch.make_plan("seed", "20S_020E,30S_020E")
+    assert plan == {"kind": "seed", "groups": [["20S_020E"], ["30S_020E"]], "pilot": True}
+
+
+def test_the_sprout_weights_count_neighbours_and_skip_empty_blocks():
+    seeds = {"20S_020E": {"rows": 1000}}
+    weights = batch.sprout_weights(seeds)
+    assert weights["20S_020E"] == 1000 + 200_000
+    assert weights["10S_020E"] == 1000 + 200_000  # a neighbour reads it
+    assert weights["40N_000E"] == 0
+
+
+def test_the_neighbour_filter_keeps_rows_that_reach_the_block(con, tmp_path):
+    path = tmp_path / "seed.parquet"
+    con.execute(f"""COPY (SELECT * FROM (VALUES
+        ('in', {{'xmin': 21.0, 'ymin': -15.0, 'xmax': 21.1, 'ymax': -14.9}}),
+        ('reaches', {{'xmin': 19.5, 'ymin': -15.0, 'xmax': 20.0005, 'ymax': -14.9}}),
+        ('away', {{'xmin': 18.0, 'ymin': -15.0, 'xmax': 19.0, 'ymax': -14.9}})) t(name, bbox)) TO '{path}' (FORMAT parquet)""")
+    kept = con.execute(f"SELECT name FROM {batch.neighbour_filter([str(path)], (20.0, -20.0, 30.0, -10.0))} ORDER BY 1").fetchall()
+    assert kept == [("in",), ("reaches",)]
+
+
+def test_a_footprint_takes_the_year_of_a_xu_polygon_in_another_block(con):
+    # The Tang footprint's centre is in 20S_020E; the Xu polygon it meets is centred across the line, in 20S_030E.
+    tang = "(SELECT 1 AS OBJECTID, ST_GeomFromText('POLYGON((29.9 -15, 29.9 -14.9, 30.05 -14.9, 30.05 -15, 29.9 -15))') AS geometry)"
+    xu_all = "(SELECT 7 AS Row, 1 AS status, 2008 AS since, ST_GeomFromText('POLYGON((30 -15, 30 -14.9, 30.3 -14.9, 30.3 -15, 30 -15))') AS geometry)"
+    xu_block = "(SELECT * FROM " + xu_all + " WHERE false)"
+    landuse = ("(SELECT NULL::VARCHAR AS id, NULL::VARCHAR AS subtype, NULL::VARCHAR AS class, NULL::VARCHAR AS name, "
+               "NULL::VARCHAR AS osm_id, NULL::MAP(VARCHAR, VARCHAR) AS source_tags, NULL::GEOMETRY AS geometry WHERE false)")
+    rows = con.execute(f"SELECT source, since FROM ({sprout.features_query(tang, xu_block, landuse, xu_all=xu_all)})").fetchall()
+    assert rows == [("tang", 2008)]
