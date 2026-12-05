@@ -3,12 +3,23 @@ kept and in what group, the year rule, and the sprout bits.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-import yaml
-
 RECIPE_PATH = Path(__file__).resolve().parent.parent / "cookbook" / "recipes" / "mines-2026-10-v1.yaml"
-RECIPE = yaml.safe_load(RECIPE_PATH.read_text())
+
+
+def _load(path: Path) -> dict:
+    """The recipe, or the JSON copy a Batch task is given, since its image has no PyYAML."""
+    copy = path.with_suffix(".json")
+    if copy.exists():
+        return json.loads(copy.read_text())
+    import yaml
+
+    return yaml.safe_load(path.read_text())
+
+
+RECIPE = _load(RECIPE_PATH)
 _osm = RECIPE["mines"]["osm"]
 _since = RECIPE["mines"]["since"]
 

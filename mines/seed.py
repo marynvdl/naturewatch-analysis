@@ -6,6 +6,8 @@
   python mines/seed.py windows        each dataset cut to each window: data/mines/windows/<source>-<name>.parquet
   python mines/seed.py landuse        every Overture base/land_use row in each window: data/mines/landuse/<name>.parquet
   python mines/seed.py landuse-counts land-use rows by subtype and class, and source_tags keys: data/mines/landuse-*.csv
+  python mines/seed.py satellite [--upload]   Tang and dated Xu whole, for every seed task: data/mines/seed-sources/,
+                                     uploaded with a record to the recipe's seed path, sources/
 
 The datasets are downloaded once to data/mines/{maus,tang,xu}/ (see mines/README.md). Overture land use is read from
 its public bucket, only the row groups whose bbox meets a window.
@@ -146,12 +148,49 @@ def landuse_counts(names: dict[str, dict]) -> None:
         print(f"{out}: {len(rows)} rows")
 
 
+def satellite(upload: bool) -> dict:
+    """Tang (OBJECTID) and Xu (Row, status, since) whole, with a `bbox` struct, as the seed tasks read them."""
+    import rules  # mines/rules.py
+
+    con = roads_seed.connect()
+    out = DATA / "seed-sources"
+    out.mkdir(parents=True, exist_ok=True)
+    bbox = ("{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), "
+            "'ymax': ST_YMax(geometry)} AS bbox")
+    queries = {
+        "tang": f"SELECT OBJECTID, {bbox}, geometry FROM read_parquet('{DATA / 'sources' / 'tang.parquet'}')",
+        "xu": f"""SELECT s.Row, s.status::INTEGER AS status, ({rules.since_sql()})::INTEGER AS since, {bbox}, s.geometry
+                  FROM read_parquet('{DATA / 'sources' / 'xu.parquet'}') s
+                  JOIN read_csv('{XU_YEARS}') y ON y.polygon_id = s.Row""",
+    }
+    record = {"recipe": rules.RECIPE["id"], "parts": {}}
+    for name, query in queries.items():
+        dest = out / f"{name}.parquet"
+        con.execute(f"COPY ({query} ORDER BY 1) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
+        rows = con.execute(f"SELECT count(*) FROM read_parquet('{dest}')").fetchone()[0]
+        record["parts"][name] = {"rows": int(rows), "bytes": dest.stat().st_size}
+    record["parts"]["xu"]["dated"] = int(con.execute(
+        f"SELECT count(since) FROM read_parquet('{out / 'xu.parquet'}')").fetchone()[0])
+    (out / "record.json").write_text(json.dumps(record, indent=1) + "\n")
+    print(json.dumps(record))
+    if upload:
+        dest = rules.RECIPE["seed"]["path"] + "sources/"
+        for name in ("tang.parquet", "xu.parquet", "record.json"):
+            subprocess.run(["gcloud", "storage", "cp", str(out / name), dest + name], check=True)
+        print(f"uploaded to {dest}")
+    return record
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["sources", "facts", "windows", "landuse", "landuse-counts"])
+    p.add_argument("cmd", choices=["sources", "facts", "windows", "landuse", "landuse-counts", "satellite"])
     p.add_argument("--force", action="store_true")
+    p.add_argument("--upload", action="store_true")
     args = p.parse_args()
-    if args.cmd == "sources":
+    if args.cmd == "satellite":
+        sys.path.append(str(HERE))
+        satellite(args.upload)
+    elif args.cmd == "sources":
         sources()
     elif args.cmd == "facts":
         facts()
