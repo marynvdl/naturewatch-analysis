@@ -1,0 +1,101 @@
+"""The Mines rules and burn on fixtures, without network.
+
+Run: python -m pytest mines   (in its own session: energy/, water/ and mines/ each have a rules.py)
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "roads"))  # roads/seed.py and roads/sprout.py ahead of mines/seed.py
+
+import rules  # noqa: E402  mines/rules.py (roads/ has none)
+import seed as roads_seed  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("mines_sprout", HERE / "sprout.py")
+sprout = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sprout)
+
+
+@pytest.fixture
+def con():
+    return roads_seed.connect()
+
+
+def landuse(rows) -> str:
+    values = ", ".join(
+        f"('{cls}', {repr(name) if name else 'NULL'}, MAP {{{', '.join(f'{k!r}: {v!r}' for k, v in tags.items())}}}::MAP(VARCHAR, VARCHAR), "
+        f"'w{i}', ST_GeomFromText('{wkt}'))"
+        for i, (cls, name, tags, wkt) in enumerate(rows)
+    )
+    return f"(SELECT * FROM (VALUES {values}) t(class, name, source_tags, osm_id, geometry))"
+
+
+SQUARE = "POLYGON((0 0, 0 0.001, 0.001 0.001, 0.001 0, 0 0))"
+
+
+def groups(con, rows):
+    q = rules.osm_query(landuse(rows)).replace("SELECT id, ", "SELECT NULL AS id, ")
+    return [g for (g,) in con.execute(f"SELECT osm_group FROM ({q}) ORDER BY osm_id").fetchall()]
+
+
+def test_osm_groups_follow_tags_then_names(con):
+    rows = [
+        ("quarry", "Middelburg Colliery", {}, SQUARE),
+        ("landfill", None, {"landfill:waste": "tailings"}, SQUARE),
+        ("landfill", "Duvha Ash Disposal", {}, SQUARE),
+        ("landfill", "Coal Discard Facility", {}, SQUARE),
+        ("landfill", None, {"landfill:waste": "ash"}, SQUARE),
+        ("landfill", "Municipal tip", {}, SQUARE),
+        ("landfill", None, {}, SQUARE),
+    ]
+    assert groups(con, rows) == ["quarry", "mine_waste", "ash", "mine_waste", "ash", "landfill", "landfill"]
+
+
+def test_other_land_use_and_points_are_left_out(con):
+    rows = [("farmland", None, {}, SQUARE), ("quarry", None, {}, "POINT(0 0)"), ("landfill", None, {}, SQUARE)]
+    assert groups(con, rows) == ["landfill"]
+
+
+def periods(**damage) -> str:
+    cols = ", ".join(f"{damage.get(p, 0.0)} AS damage_area_km2_{p}" for p, _ in rules.PERIODS)
+    return f"SELECT {rules.since_sql()} FROM (SELECT {cols})"
+
+
+def test_since_is_the_first_period_holding_a_tenth_of_the_damage(con):
+    # A speck in 1996-2000 does not date the mine; the 2008 start does.
+    assert con.execute(periods(**{"1996_2000": 0.01, "2007": 0.05, "2008": 0.6, "2015": 1.0})).fetchone()[0] == 2008
+    assert con.execute(periods(**{"1985_1990": 0.3, "2010": 0.3})).fetchone()[0] == 1990
+    assert con.execute(periods()).fetchone()[0] is None
+
+
+def test_sources_and_since_bands_on_a_fixture(con, tmp_path):
+    bounds = (0.0, 0.0, 0.005, 0.005)
+    rows = [
+        # Tang and Xu over the same cells, both dated 2008 (Tang takes the year of the Xu polygon it meets).
+        ("tang", "mine", 2008, "POLYGON((0 0, 0 0.002, 0.002 0.002, 0.002 0, 0 0))"),
+        ("xu", "mine", 2008, "POLYGON((0 0, 0 0.002, 0.002 0.002, 0.002 0, 0 0))"),
+        ("xu", "mine", 1995, "POLYGON((0.001 0.001, 0.001 0.003, 0.003 0.003, 0.003 0.001, 0.001 0.001))"),
+        ("osm", "ash", None, "POLYGON((0.004 0.004, 0.004 0.005, 0.005 0.005, 0.005 0.004, 0.004 0.004))"),
+    ]
+    values = ", ".join(f"('{s}', '{k}', {y if y else 'NULL'}::INTEGER, ST_GeomFromText('{w}'))" for s, k, y, w in rows)
+    features = f"(SELECT * FROM (VALUES {values}) t(source, kind, since, geometry))"
+    sources, since = sprout.burn_features(con, features, bounds, tmp_path)
+    assert sources.shape == since.shape == (20, 20)
+    # Row 0 is the north edge; y 0.0005 is row 18, x 0.0005 column 2.
+    assert sources[18, 2] == 1 | 2 and since[18, 2] == 2008 - 1900
+    assert sources[14, 10] == 2 and since[14, 10] == 1995 - 1900  # only the 1995 polygon
+    assert sources[13, 6] == 1 | 2 and since[13, 6] == 1995 - 1900  # both Xu polygons: the earliest wins
+    assert sources[1, 18] == 16 and since[1, 18] == 0  # undated ash dump
+    assert sources[0, 10] == 0 and since[0, 10] == 0
+
+
+def test_bits_cover_every_source_and_group_once():
+    assert sorted(rules.BITS.values()) == [1, 2, 4, 8, 16, 32]
+    assert {k for _, k in rules.BITS if k} == set(rules.OSM_GROUPS)

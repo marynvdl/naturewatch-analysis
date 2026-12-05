@@ -1,0 +1,6 @@
+# Boxes for the Mines recipe (task 01 of the Mines parcel in naturewatch-app).
+# window: the 2° sample windows for the seed, sprout and tile sample. west, south, east, north.
+# check: small boxes inside the windows for the imagery check.
+boxes:
+  - {name: mpumalanga, kind: window, bounds: [28.5, -27.0, 30.5, -25.0], label: "Mpumalanga coalfields: eMalahleni, Middelburg, Secunda and Kriel, with power-station ash and quarries"}
+  - {name: katanga, kind: window, bounds: [25.0, -12.0, 27.0, -10.0], label: "Katanga copper and cobalt belt: Kolwezi, Likasi and artisanal digging"}
