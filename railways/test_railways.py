@@ -220,3 +220,33 @@ def test_block_plan():
     weights = batch.sprout_weights(seeds)
     assert weights["30S_020E"] == weights["20S_020E"] == 50_100  # the block and a neighbour
     assert weights["50N_010E"] == 0
+
+
+# ---- the global archive ---------------------------------------------------------------
+
+
+def test_shard_plan_covers_the_windows():
+    plan = {s["id"]: s for s in tiles.shard_plan(["30S_020E", "00N_010E", "10S_010E"])}
+    assert plan["5-18-18"]["sources"] == ["30S_020E"]  # Gauteng
+    assert plan["5-17-15"]["sources"] == ["00N_010E"] and plan["5-17-16"]["sources"] == ["10S_010E"]  # Trans-Gabon
+    assert all(s["z"] == 5 for s in plan.values())
+
+
+def test_tile_plan_pilot_names_its_shards(monkeypatch):
+    batch = load("batch")
+    records = {b: {"bytes": 0} for b in batch.blocks.all_blocks()}
+    records["30S_020E"]["bytes"] = 1
+    monkeypatch.setattr(batch, "sprout_records", lambda: records)
+    assert [s["id"] for s in batch.tile_plan("tiles", "5-18-18")["shards"]] == ["5-18-18"]
+    with pytest.raises(SystemExit):
+        batch.tile_plan("tiles", "5-18-18,5-17-10")  # 5-17-10 has no block with rail here
+
+
+def test_archive_metadata_names_the_status_release_and_attribution():
+    layer = tiles.shard_layer()
+    meta = layer.metadata
+    assert layer.name == "railways" and layer.top_zoom == 11 and layer.shard_zoom == 5
+    assert {str(k): v for k, v in meta["status"].items()} == {"0": "none", "1": "abandoned", "2": "disused", "3": "working"}
+    assert meta["release"] == "2026-10-21.0" and "OpenStreetMap" in meta["attribution"] and meta["licence"] == "ODbL-1.0"
+    assert "status * 16 + shade" in meta["encoding"]
+    assert layer.config["code"].startswith("railways-")  # a roads shard record is never taken for a railways one
