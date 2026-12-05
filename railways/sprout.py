@@ -38,20 +38,49 @@ SPROUT_ID = rules.RECIPE["sprout"]["id"]
 VALUES = {int(k): v for k, v in rules.RECIPE["sprout"]["bands"]["status"].items()}
 
 
-def piece_geometries(rows):
-    """(status, shapely line) for every burned piece of (class, rail_flags, wkb) rows, in ascending status."""
-    import shapely
-    from shapely.ops import substring
+def substring(points: np.ndarray, a: float, b: float) -> np.ndarray | None:
+    """The part of a line from fraction a to b of its planar length, as Shapely's substring(normalized=True).
 
+    In numpy, so the Batch container needs no Shapely. None when the part has no length.
+    """
+    steps = np.hypot(*np.diff(points, axis=0).T)
+    cum = np.concatenate([[0.0], np.cumsum(steps)])
+    total = cum[-1]
+    if total == 0 or b <= a:
+        return None
+    if (a, b) == (0.0, 1.0):
+        return points
+    d0, d1 = a * total, b * total
+
+    def at(d):
+        i = min(int(np.searchsorted(cum, d, side="right")) - 1, len(steps) - 1)
+        t = 0.0 if steps[i] == 0 else (d - cum[i]) / steps[i]
+        return points[i] + t * (points[i + 1] - points[i])
+
+    inside = points[(cum > d0) & (cum < d1)]
+    return np.vstack([at(d0), inside, at(d1)])
+
+
+def piece_geometries(rows):
+    """(status, OGR line) for every burned piece of (class, rail_flags, wkb) rows, in ascending status."""
     out = []
     for cls, rail_flags, wkb in rows:
         parts = rules.pieces(cls, rail_flags)
         if not parts:
             continue
-        line = shapely.from_wkb(bytes(wkb))
-        for a, b, value in parts:
-            piece = line if (a, b) == (0.0, 1.0) else substring(line, a, b, normalized=True)
-            if not piece.is_empty:
+        geometry = ogr.CreateGeometryFromWkb(bytes(wkb))
+        lines = [geometry] if geometry.GetGeometryType() in (ogr.wkbLineString, ogr.wkbLineString25D) else [
+            geometry.GetGeometryRef(i) for i in range(geometry.GetGeometryCount())
+        ]
+        for line in lines:
+            points = np.array(line.GetPoints(), dtype=np.float64)[:, :2]
+            for a, b, value in parts:
+                part = substring(points, a, b)
+                if part is None:
+                    continue
+                piece = ogr.Geometry(ogr.wkbLineString)
+                for x, y in part:
+                    piece.AddPoint_2D(float(x), float(y))
                 out.append((value, piece))
     out.sort(key=lambda item: item[0])
     return out
@@ -82,7 +111,7 @@ def burn(pieces, bounds):
     for value, piece in pieces:
         feature = ogr.Feature(layer.GetLayerDefn())
         feature.SetField("value", int(value))
-        feature.SetGeometry(ogr.CreateGeometryFromWkb(piece.wkb))
+        feature.SetGeometry(piece)
         layer.CreateFeature(feature)
     gdal.RasterizeLayer(target, [1], layer, options=["ATTRIBUTE=value", "ALL_TOUCHED=TRUE"])
     return target
@@ -99,19 +128,65 @@ def write_cog(mem, dest: Path) -> int:
     return dest.stat().st_size
 
 
+def histogram(mem) -> np.ndarray:
+    """Cells per value, a strip at a time, so a 40,000-cell block is never copied whole."""
+    band = mem.GetRasterBand(1)
+    cols, rows = mem.RasterXSize, mem.RasterYSize
+    out = np.zeros(256, np.int64)
+    for top in range(0, rows, roads_sprout.STRIP_ROWS):
+        out += np.bincount(band.ReadAsArray(0, top, cols, min(roads_sprout.STRIP_ROWS, rows - top)).ravel(), minlength=256)
+    return out
+
+
+def rows_query(paths: list[str], bounds) -> str:
+    """The seed rows from `paths` whose bbox reaches into bounds, padded by one cell."""
+    west, south, east, north = bounds
+    files = ", ".join(f"'{p}'" for p in paths)
+    return (
+        f"SELECT class, rail_flags, ST_AsWKB(geometry) FROM read_parquet([{files}]) "
+        f"WHERE bbox.xmin <= {east + PIXEL} AND bbox.xmax >= {west - PIXEL} "
+        f"AND bbox.ymin <= {north + PIXEL} AND bbox.ymax >= {south - PIXEL}"
+    )
+
+
+def read_rows(con, query: str):
+    return [(c, [dict(f) for f in (fl or [])], w) for c, fl, w in con.execute(query).fetchall()]
+
+
+def burn_block(con, paths: list[str], bounds, work: Path, write) -> dict:
+    """The sprout of one block from the seed files of it and its neighbours.
+
+    `write(local)` stores the COG; a block with no rail cell writes none.
+    """
+    started = time.perf_counter()
+    rows = read_rows(con, rows_query(paths, bounds))
+    pieces = piece_geometries(rows)
+    record = {"segments": len(rows), "pieces": len(pieces), "marked_cells": 0, "by_value": {}, "bytes": 0}
+    if pieces:
+        mem = burn(pieces, bounds)
+        counts = histogram(mem)
+        record["marked_cells"] = int(counts[1:].sum())
+        record["by_value"] = {VALUES[v]: int(counts[v]) for v in VALUES if v and counts[v]}
+        if record["marked_cells"]:
+            local = work / "railways.tif"
+            record["bytes"] = write_cog(mem, local)
+            write(local)
+            local.unlink()
+        mem = None
+    record["seconds"] = round(time.perf_counter() - started, 1)
+    return record
+
+
 def window(name: str) -> dict:
     import yaml
 
     bounds = tuple({b["name"]: b for b in yaml.safe_load((HERE / "boxes.yaml").read_text())["boxes"]}[name]["bounds"])
     started = time.perf_counter()
     con = roads_seed.connect()
-    rows = con.execute(
-        f"SELECT class, rail_flags, ST_AsWKB(geometry) FROM read_parquet('{DATA / 'seed' / (name + '.parquet')}')"
-    ).fetchall()
-    rows = [(c, [dict(f) for f in (fl or [])], w) for c, fl, w in rows]
+    rows = read_rows(con, f"SELECT class, rail_flags, ST_AsWKB(geometry) FROM read_parquet('{DATA / 'seed' / (name + '.parquet')}')")
     pieces = piece_geometries(rows)
     mem = burn(pieces, bounds)
-    counts = np.bincount(mem.GetRasterBand(1).ReadAsArray().ravel(), minlength=256)
+    counts = histogram(mem)
     dest = DATA / "sprout" / f"{name}.tif"
     stored = write_cog(mem, dest)
     record = {

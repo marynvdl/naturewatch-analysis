@@ -4,12 +4,23 @@ Status: 3 working, 2 disused, 1 abandoned, the highest winning in a cell.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-import yaml
-
 RECIPE_PATH = Path(__file__).resolve().parents[1] / "cookbook" / "recipes" / "railways-2026-10-v1.yaml"
-RECIPE = yaml.safe_load(RECIPE_PATH.read_text())
+
+
+def load_recipe(path: Path) -> dict:
+    """The recipe YAML, or the JSON copy beside it that a Batch task gets, since its container has no PyYAML."""
+    copy = path.with_suffix(".json")
+    if copy.exists():
+        return json.loads(copy.read_text())
+    import yaml
+
+    return yaml.safe_load(path.read_text())
+
+
+RECIPE = load_recipe(RECIPE_PATH)
 RAIL = RECIPE["rail"]
 
 MAIN_LINE = tuple(RAIL["classes"])
