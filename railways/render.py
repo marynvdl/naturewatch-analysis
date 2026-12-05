@@ -5,6 +5,7 @@
       every rail segment of the window's raw read in a small bbox, coloured by status.
   python railways/render.py sample gauteng --rail data/railways/tiles/railways-gauteng.pmtiles --zoom 8 [--bbox W S E N]
       the railways archive at a zoom, over the published roads archive in grey, over imagery.
+      --rail may be the public https URL, read by Range requests.
 
 Working red, disused orange, abandoned yellow, left out cyan, tunnel parts magenta.
 Imagery tiles are cached in data/railways/imagery/.
@@ -122,7 +123,7 @@ def overlay(path, zoom: int, bbox, top: bool, share_colour, level_colours, colou
     return Image.fromarray(out, "RGBA")
 
 
-def sample(rail: Path, zoom: int, bbox, top: bool, scale: int) -> Image.Image:
+def sample(rail: str, zoom: int, bbox, top: bool, scale: int) -> Image.Image:
     roads = overlay(ROADS, zoom, bbox, top, ROAD_GREY, {v: ROAD_GREY for v in (1, 2, 3, 4)})
     railways = overlay(rail, zoom, bbox, top, None, None, colour_rail)
     base = roads_render.imagery(bbox, zoom + 1).resize(roads.size).convert("RGBA")
@@ -143,7 +144,7 @@ def main() -> None:
     c.add_argument("--out")
     t = sub.add_parser("sample")
     t.add_argument("name")
-    t.add_argument("--rail", type=Path, required=True)
+    t.add_argument("--rail", required=True, help="a local archive or an https URL")
     t.add_argument("--zoom", type=int, required=True)
     t.add_argument("--bbox", type=float, nargs=4)
     t.add_argument("--scale", type=int, default=1)
@@ -152,7 +153,9 @@ def main() -> None:
         import yaml
 
         bbox = args.bbox or {b["name"]: b for b in yaml.safe_load((HERE / "boxes.yaml").read_text())["boxes"]}[args.name]["bounds"]
-        out = DATA / "renders" / f"sample-{args.rail.stem}-z{args.zoom}{'-' + '_'.join(f'{v:g}' for v in args.bbox) if args.bbox else ''}.png"
+        stem = Path(args.rail).stem
+        stem = stem if args.name in stem else f"{stem}-{args.name}"
+        out = DATA / "renders" / f"sample-{stem}-z{args.zoom}{'-' + '_'.join(f'{v:g}' for v in args.bbox) if args.bbox else ''}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         sample(args.rail, args.zoom, bbox, False, args.scale).convert("RGB").save(out)
         print(out)

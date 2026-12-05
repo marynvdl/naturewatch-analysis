@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The global railways seed and sprout as Batch jobs in europe-west1.
+"""The global railways seed, sprout and tiles as Batch jobs in europe-west1.
 
 The 648 blocks of 10° are split into at most 20 runs of similar weight, one Batch task each, as roads.
 Each block writes its output, then a JSON record, so a rerun skips finished blocks.
@@ -11,6 +11,12 @@ Each block writes its output, then a JSON record, so a rerun skips finished bloc
   python railways/batch.py submit sprout --approved                          every block, after every seed block has a record
   python railways/batch.py collect                                           the VRT and STAC files, after every sprout block
   python railways/batch.py records seed|sprout [--pilot]                     totals from the records written so far
+  python railways/batch.py submit tiles --pilot 5-18-18,5-17-10 [--approved] some shards
+  python railways/batch.py submit tiles --approved                           every shard
+  python railways/batch.py submit merge --approved                           after every shard has a record: merge, verify, publish
+
+The archive is the roads shard and merge flow (tiles/shards.py) with the railways encoding (railways/tiles.py).
+A pilot shard writes where the full run would, so the full run skips it.
 
 A seed pilot writes to the seed path, as the full run would. A sprout pilot writes to the scratch prefix,
 because its neighbours' seed blocks may not exist yet. The helpers are roads/batch.py's.
@@ -60,7 +66,10 @@ SHAPES = {
     "seed": {**rb.SHAPES["seed"]},
     # One 40,000 × 40,000 byte band, 1.6 GB, plus the pieces of the block and its neighbours.
     "sprout": {**rb.SHAPES["sprout"]},
+    "tiles": {**rb.SHAPES["tiles"]},
+    "merge": {**rb.SHAPES["merge"]},
 }
+TILE_CODE_FILES = (*rb.TILE_CODE_FILES, "railways/rules.py", "railways/tiles.py", "sprout/cropland.py")
 
 
 def scratch() -> str:
@@ -207,6 +216,22 @@ def totals(kind: str, records) -> dict:
 # ---- submit --------------------------------------------------------------------------
 
 
+def tile_plan(kind: str, pilot: str | None) -> dict:
+    """Shards over the blocks with a COG. A pilot names its shards, for example 5-18-18,5-17-10."""
+    rtiles = sys.modules.get("railways_tiles") or _load("railways_tiles", HERE / "tiles.py")
+    records = sprout_records()
+    missing = [b for b in blocks.all_blocks() if b not in records]
+    if missing:
+        raise SystemExit(f"{len(missing)} sprout blocks have no record, for example {missing[0]}")
+    plan = rtiles.shard_plan(sorted(b for b, r in records.items() if r["bytes"]))
+    if pilot:
+        wanted = [s.strip() for s in pilot.split(",") if s.strip()]
+        plan = [s for s in plan if s["id"] in wanted]
+        if len(plan) != len(wanted):
+            raise SystemExit(f"no shard among {', '.join(sorted(set(wanted) - {s['id'] for s in plan}))}")
+    return {"kind": kind, "shards": plan, "pilot": bool(pilot)}
+
+
 def pilot_blocks(pilot: str) -> list[str]:
     names = [b.strip() for b in pilot.split(",") if b.strip()]
     for name in names:
@@ -239,9 +264,17 @@ def make_plan(kind: str, pilot: str | None) -> dict:
 def batch_job(prefix: str, kind: str, tasks: int, wheel: str, pilot: bool, plan_name: str) -> dict:
     import shards  # tiles/shards.py, on the path roads/batch.py adds
 
-    command = f"python3 /tmp/in/railways/batch.py run-{kind} --plan /tmp/in/{plan_name} --work /tmp/work" + (" --pilot-run" if pilot else "")
-    script = shards.bootstrap(prefix, wheel, (*CODE_FILES, RECIPE_COPY), plan_name) + command + "\n"
-    return shards.job_spec(SHAPES[kind], script, tasks, TASKS, gcs.BATCH_ENV)
+    if kind in ("tiles", "merge"):
+        command = (
+            f"python3 /tmp/in/railways/tiles.py {'shard' if kind == 'tiles' else 'merge'} --plan /tmp/in/{plan_name} "
+            "--work /tmp/work" + (" --verify-samples 16" if kind == "merge" else "")
+        )
+        code_files, parallelism = TILE_CODE_FILES, rb.TILE_PARALLELISM if kind == "tiles" else TASKS
+    else:
+        command = f"python3 /tmp/in/railways/batch.py run-{kind} --plan /tmp/in/{plan_name} --work /tmp/work" + (" --pilot-run" if pilot else "")
+        code_files, parallelism = CODE_FILES, TASKS
+    script = shards.bootstrap(prefix, wheel, (*code_files, RECIPE_COPY), plan_name) + command + "\n"
+    return shards.job_spec(SHAPES[kind], script, tasks, parallelism, gcs.BATCH_ENV)
 
 
 def job_name(kind: str, pilot: str | None) -> str:
@@ -251,30 +284,50 @@ def job_name(kind: str, pilot: str | None) -> str:
 
 
 def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
-    plan = make_plan(kind, pilot)
+    import shards  # tiles/shards.py, on the path roads/batch.py adds
+
+    tiled = kind in ("tiles", "merge")
+    if tiled:
+        if kind == "merge" and pilot:
+            raise SystemExit("the merge has no pilot")
+        plan = tile_plan(kind, pilot)
+        if kind == "merge" and shards.store.exists(RECIPE["tiles"]["path"]):
+            raise SystemExit(f"{RECIPE['tiles']['path']} exists: not overwritten")
+    else:
+        plan = make_plan(kind, pilot)
     work = DATA / "batch"
     work.mkdir(parents=True, exist_ok=True)
-    wheel = rb.duckdb_wheel(work)
+    wheel = shards.pmtiles_wheel(work) if tiled else rb.duckdb_wheel(work)
     prefix = scratch()
     name = job_name(kind, pilot)
     plan_name = f"{name}.plan.json"
-    config = batch_job(prefix, kind, len(plan["groups"]), wheel.name, bool(pilot), plan_name)
+    tasks = len(plan["shards"]) if kind == "tiles" else 1 if kind == "merge" else len(plan["groups"])
+    config = batch_job(prefix, kind, tasks, wheel.name, bool(pilot), plan_name)
     recipe_copy = work / Path(RECIPE_COPY).name
     recipe_copy.write_text(json.dumps(RECIPE, default=str) + "\n")
     (work / "recipe.json").write_text(json.dumps(RECIPE, default=str) + "\n")  # the bootstrap fetches one
     (work / plan_name).write_text(json.dumps(plan) + "\n")
     config_path = work / f"{name}.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
-    sizes = [len(g) for g in plan["groups"]]
-    print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, spot {SHAPES[kind]['machine']}")
-    if pilot:
-        print(f"blocks: {', '.join(b for g in plan['groups'] for b in g)}")
+    if tiled:
+        print(f"job {name}: {tasks} task(s), {len(plan['shards'])} shards, spot {SHAPES[kind]['machine']}")
+        if pilot:
+            print(f"shards: {', '.join(s['id'] for s in plan['shards'])}")
+    else:
+        sizes = [len(g) for g in plan["groups"]]
+        print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, spot {SHAPES[kind]['machine']}")
+        if pilot:
+            print(f"blocks: {', '.join(b for g in plan['groups'] for b in g)}")
     print(f"config {config_path}")
     print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"tasks:  gcloud batch tasks list --job={name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"cancel: gcloud batch jobs delete {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     if kind == "seed":
         print(f"output: {RECIPE['seed']['path']}")
+    elif kind == "tiles":
+        print(f"output: {gcs.gs_join(scratch(), 'tiles/shards/')}")
+    elif kind == "merge":
+        print(f"output: {RECIPE['tiles']['path']}")
     elif pilot:
         print(f"output: {gcs.gs_join(scratch(), 'pilot/')}")
     else:
@@ -282,7 +335,7 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
     if not approved:
         print("not submitted: pass --approved once the cost is approved")
         return
-    for relative in CODE_FILES:
+    for relative in dict.fromkeys(TILE_CODE_FILES if tiled else CODE_FILES):
         gcs.upload_with_gcloud(ROOT / relative, prefix + "code/" + relative)
     gcs.upload_with_gcloud(recipe_copy, prefix + "code/" + RECIPE_COPY)
     for path in (work / "recipe.json", work / plan_name, wheel):
@@ -295,16 +348,17 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "collect", "records"))
-    parser.add_argument("kind", nargs="?", choices=("seed", "sprout"))
+    parser.add_argument("kind", nargs="?", choices=("seed", "sprout", "tiles", "merge"))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
-    parser.add_argument("--pilot", nargs="?", const="", help="blocks, for example 30S_020E,50N_010E; with records, the pilot's")
+    parser.add_argument("--pilot", nargs="?", const="", help="blocks, for example 30S_020E,50N_010E, or tiles shards, "
+                        "for example 5-18-18; with records, the pilot's")
     parser.add_argument("--pilot-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--approved", action="store_true")
     args = parser.parse_args()
     if args.command == "submit":
         if not args.kind:
-            parser.error("submit needs seed or sprout")
+            parser.error("submit needs seed, sprout, tiles or merge")
         command_submit(args.kind, args.pilot or None, args.approved)
     elif args.command == "run-seed":
         run_seed(json.loads(args.plan.read_text()), args.work)
