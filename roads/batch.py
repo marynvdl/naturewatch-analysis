@@ -101,7 +101,19 @@ SHAPES = {
         "max_run_seconds": 6 * 3600,
         "max_retries": 1,
     },
+    # One task for a vector archive: the features of every block, then one Tippecanoe run (Water, Mines).
+    "vector": {
+        "machine": "e2-standard-8",
+        "cpu_milli": "8000",
+        "memory_mib": "30720",
+        "duckdb_memory": "12GB",
+        "disk_gb": 100,
+        "disk_type": "pd-standard",
+        "max_run_seconds": 6 * 3600,
+        "max_retries": 1,
+    },
 }
+VECTOR_IMAGE = "europe-west1-docker.pkg.dev/nature-watch-387210/places/places-tippecanoe:2.79.0"  # GDAL 3.11.4, Tippecanoe 2.79.0
 
 
 # ---- paths ---------------------------------------------------------------------------
@@ -221,6 +233,36 @@ def fetch_seed(recipe: dict, name: str, record: dict, cache: Path) -> Path:
     if not (local.exists() and local.stat().st_size == record["bytes"]):
         gcs.vsi_copy(gcs.gs_to_vsi(seed_object(recipe, name, "parquet")), str(local))
     return local
+
+
+def publish_vector(archive: Path, dest: str, pilot: bool, min_zoom: int, max_zoom: int, exact_max: bool = False) -> dict:
+    """Check a Tippecanoe archive's zooms and upload it. A full run never overwrites, and sets the immutable cache
+    header and runs the Range check. With exact_max, a full run refuses an archive Tippecanoe extended past max_zoom.
+    Water's and Mines' vector archives."""
+    import global_cropland as store  # tiles/global_cropland.py: upload, cache header, Range check
+    import pyramid
+    import shards
+
+    by_zoom: dict[int, dict] = {}
+    for (z, _x, _y), data in pyramid.read_archive(archive):
+        stat = by_zoom.setdefault(z, {"tiles": 0, "bytes": 0, "largest": 0})
+        stat["tiles"] += 1
+        stat["bytes"] += len(data)
+        stat["largest"] = max(stat["largest"], len(data))
+    zooms = sorted(by_zoom)
+    if not zooms or zooms[0] > min_zoom or zooms[-1] < max_zoom:
+        raise SystemExit(f"the archive holds zooms {zooms}, expected {min_zoom}–{max_zoom}")
+    if exact_max and not pilot and zooms[-1] > max_zoom:
+        raise SystemExit(f"the archive holds zooms to {zooms[-1]}, past {max_zoom}: not published")
+    if not pilot and store.exists(dest):
+        raise SystemExit(f"{dest} exists: not overwritten")
+    store.upload_archive(archive, dest)
+    result = {"archive": dest, "bytes": archive.stat().st_size, "zooms": {str(z): by_zoom[z] for z in zooms}}
+    if not pilot:
+        store.set_cache_control(dest, shards.CACHE_CONTROL)
+        result["range_check"] = store.check_range(dest)
+        result["cache_control"] = shards.CACHE_CONTROL
+    return result
 
 
 def run_sprout(recipe: dict, plan: dict, work: Path, pilot: bool) -> None:

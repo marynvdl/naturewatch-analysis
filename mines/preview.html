@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mines tiles preview</title>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.js"></script>
+<script src="/config.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; }
+  #bar { position: absolute; z-index: 2; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+         background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; }
+  #map { position: absolute; inset: 0; }
+  #legend { position: absolute; z-index: 2; left: 8px; bottom: 24px; background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; line-height: 1.5; max-width: 260px; }
+  #note { font-size: 12px; color: #444; margin-top: 4px; }
+  .sw { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 6px; border: 1px solid #0004; }
+  .mapboxgl-popup-content table { border-collapse: collapse; } .mapboxgl-popup-content td { padding: 1px 6px 1px 0; vertical-align: top; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <select id="archive"></select>
+  <select id="basemap">
+    <option value="satellite">Satellite (app)</option>
+    <option value="standard">Standard monochrome (app)</option>
+  </select>
+  <label>Year <select id="year"><option value="">all</option></select></label>
+  <span id="windows"></span>
+  <span id="zoom"></span>
+</div>
+<div id="map"></div>
+<div id="legend"></div>
+<script>
+const C = window.MINES;
+const STYLES = {
+  standard: { style: 'mapbox://styles/mapbox/standard', config: { basemap: { theme: 'monochrome', lightPreset: 'day' } } },
+  satellite: { style: 'mapbox://styles/nature-watch/clhasd44b012301pg7dilg74p' },
+};
+// Placeholder colours by kind; the map colours are chosen in the app (Mines task 04).
+const COL = { mine: '#e53935', quarry: '#ff00ff', mine_waste: '#ff9800', ash: '#ffffff', landfill: '#43a047' };
+const kindColour = ['match', ['get', 'kind'], ...Object.entries(COL).flat(), '#999'];
+
+const sel = document.getElementById('archive');
+for (const a of C.archives) { const o = document.createElement('option'); o.value = a; o.textContent = a.split('/').pop(); sel.appendChild(o); }
+const yearSel = document.getElementById('year');
+for (const y of C.years) { const o = document.createElement('option'); o.value = y; o.textContent = y; yearSel.appendChild(o); }
+const P = new URLSearchParams(location.search);
+if (P.get('a')) sel.value = P.get('a');
+if (P.get('y')) yearSel.value = P.get('y');
+const basemapSel = document.getElementById('basemap');
+
+mapboxgl.accessToken = C.token;
+const map = new mapboxgl.Map({ container: 'map', ...STYLES[basemapSel.value], projection: 'globe', center: [26, -11], zoom: 7, hash: true });
+map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+map.addControl(new mapboxgl.ScaleControl(), 'bottom-right');
+for (const [name, b] of Object.entries(C.windows)) {
+  const btn = document.createElement('button');
+  btn.textContent = name;
+  btn.onclick = () => map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
+  document.getElementById('windows').appendChild(btn);
+}
+
+// A footprint with no year is shown in every year.
+function yearFilter() {
+  return yearSel.value ? ['any', ['!', ['has', 'since']], ['<=', ['get', 'since'], Number(yearSel.value)]] : true;
+}
+const IDS = [];
+function add(id, spec) { map.addLayer({ id, source: 'mines', 'source-layer': 'mines', ...spec }); IDS.push(id); }
+function draw() {
+  while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
+  if (map.getSource('mines')) map.removeSource('mines');
+  const url = sel.value.startsWith('http') ? sel.value : location.origin + sel.value;
+  map.addSource('mines', { type: 'vector', url });
+  const shape = ['all', ['!=', ['geometry-type'], 'Point'], yearFilter()];
+  add('mines-fill', { type: 'fill', filter: shape, paint: { 'fill-color': kindColour, 'fill-opacity': 0.55 } });
+  add('mines-line', { type: 'line', filter: shape, paint: { 'line-color': kindColour, 'line-width': 1 } });
+  add('mines-point', { type: 'circle', filter: ['all', ['==', ['geometry-type'], 'Point'], yearFilter()],
+    paint: { 'circle-color': kindColour, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 1.2, 7, 3] } });
+  document.getElementById('legend').innerHTML = Object.entries(COL).map(([k, c]) => `<span class="sw" style="background:${c}"></span>${k}`).join('<br>') +
+    `<div id="note">Placeholder colours. Dots to zoom ${C.point_max_zoom}, then shapes. Card from zoom ${C.card_min_zoom}: click a footprint. ` +
+    `A year shows the footprints dated that year or earlier, and every undated one.</div>`;
+}
+map.on('click', e => {
+  const f = map.queryRenderedFeatures(e.point, { layers: IDS })[0];
+  if (!f) return;
+  const rows = Object.entries(f.properties).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  new mapboxgl.Popup().setLngLat(e.lngLat).setHTML(`<table>${rows}</table>`).addTo(map);
+});
+map.on('style.load', draw);
+sel.onchange = draw;
+yearSel.onchange = draw;
+basemapSel.onchange = () => { const s = STYLES[basemapSel.value]; map.setStyle(s.style, s.config ? { config: s.config } : undefined); };
+const zoomEl = document.getElementById('zoom');
+const showZoom = () => { zoomEl.textContent = `zoom ${map.getZoom().toFixed(1)}`; };
+map.on('zoom', showZoom); map.on('load', showZoom);
+</script>
+</body>
+</html>

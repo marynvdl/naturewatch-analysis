@@ -3,6 +3,8 @@
 
   python mines/tiles.py mpumalanga      data/mines/tiles/mines-mpumalanga.pmtiles
 
+The global archive is built from the seed blocks by `python mines/batch.py submit tiles`, with features_from.
+
 Every footprint is a point to POINT_MAX_ZOOM, drawn as a dot, then its polygon; both carry `source`, `kind` and `since`
 for the year filter. From CARD_MIN_ZOOM the polygon also carries the card: name, operator, resource and area, where
 the source has them. The user approved these on 5 December 2026, after the sample.
@@ -41,14 +43,19 @@ def clean(props: dict) -> dict:
     return {k: v for k, v in props.items() if v is not None and v != ""}
 
 
-def features(name: str):
+def connect():
     import duckdb
 
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
+    return con
+
+
+def features_from(path: Path | str, con):
+    """The three features of each row of a seed block or window file: a dot, the shape, and the shape with the card."""
     columns = ALWAYS + CARD
     for row in con.execute(
-        f"SELECT {', '.join(columns)}, ST_AsGeoJSON(geometry), ST_AsGeoJSON(ST_PointOnSurface(geometry)) FROM read_parquet('{DATA / 'features' / f'{name}.parquet'}')"
+        f"SELECT {', '.join(columns)}, ST_AsGeoJSON(geometry), ST_AsGeoJSON(ST_PointOnSurface(geometry)) FROM read_parquet('{path}')"
     ).fetchall():
         props = clean(dict(zip(columns, row[:-2])))
         shape, point = json.loads(row[-2]), json.loads(row[-1])
@@ -59,6 +66,10 @@ def features(name: str):
                "tippecanoe": {"layer": "mines", "minzoom": POINT_MAX_ZOOM + 1, "maxzoom": CARD_MIN_ZOOM - 1}}
         yield {"type": "Feature", "properties": props, "geometry": shape,
                "tippecanoe": {"layer": "mines", "minzoom": CARD_MIN_ZOOM, "maxzoom": MAX_ZOOM}}
+
+
+def features(name: str):
+    yield from features_from(DATA / "features" / f"{name}.parquet", connect())
 
 
 def tippecanoe_args(source: Path, dest: Path) -> list[str]:

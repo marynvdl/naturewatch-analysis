@@ -12,8 +12,6 @@ The token is read from the environment and handed to the page. It is not written
 from __future__ import annotations
 
 import argparse
-import http.server
-import json
 import os
 import sys
 from pathlib import Path
@@ -22,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tiles"))
 sys.path.insert(0, str(HERE))
 
-import cropland  # noqa: E402  tiles/cropland.py: the Range handler
+import cropland  # noqa: E402  tiles/cropland.py: serve_preview
 import rules  # noqa: E402
 
 TILES = HERE.parent / "data" / "water" / "tiles"
@@ -41,30 +39,6 @@ def config() -> dict:
             "point_max_zoom": rules.DAMS["tiles"]["layers"]["dams"]["point_max_zoom"]}
 
 
-class Handler(cropland.ByteRangeHandler):
-    def translate_path(self, path: str) -> str:
-        path = path.split("?", 1)[0]
-        if path in ("/", "/preview.html"):
-            return str(HERE / "preview.html")
-        if path.startswith("/tiles/"):
-            return str(TILES / Path(path).name)
-        return str(HERE / "missing")
-
-    def do_GET(self):
-        if self.path.split("?", 1)[0] == "/config.js":
-            body = ("window.WATER = " + json.dumps(config()) + ";").encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/javascript")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        super().do_GET()
-
-    def log_message(self, *args) -> None:
-        pass
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=5173)  # the port the Mapbox token and the tiles bucket CORS allow
@@ -75,14 +49,7 @@ def main() -> None:
         REMOTE = rules.DAMS["tiles"]["path"].replace("gs://", "https://storage.googleapis.com/")
     if not os.environ.get("MAPBOX_ACCESS_TOKEN"):
         raise SystemExit("set MAPBOX_ACCESS_TOKEN (a public pk. token, such as the app's) and run again")
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"preview http://localhost:{args.port}/preview.html", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    cropland.serve_preview(HERE / "preview.html", TILES, config, "WATER", args.port)
 
 
 if __name__ == "__main__":

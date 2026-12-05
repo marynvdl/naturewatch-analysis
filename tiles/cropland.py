@@ -1097,6 +1097,43 @@ class ByteRangeHandler(http.server.SimpleHTTPRequestHandler):
             remaining -= len(chunk)
 
 
+def serve_preview(page: Path, tiles: Path, config, name: str, port: int) -> None:
+    """Serve a vector preview page on 127.0.0.1: the page at /, tiles/*.pmtiles under /tiles/ with HTTP Range, and
+    /config.js setting window.<name> to config(). Water's and Mines' previews."""
+
+    class Handler(ByteRangeHandler):
+        def translate_path(self, path: str) -> str:
+            path = path.split("?", 1)[0]
+            if path in ("/", "/preview.html"):
+                return str(page)
+            if path.startswith("/tiles/"):
+                return str(tiles / Path(path).name)
+            return str(page.parent / "missing")
+
+        def do_GET(self):
+            if self.path.split("?", 1)[0] == "/config.js":
+                body = (f"window.{name} = " + json.dumps(config()) + ";").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"preview http://localhost:{port}/preview.html", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
 def preview_names(folder: Path) -> list[str]:
     found = sorted(path.stem for path in folder.glob("*.pmtiles"))
     first = [name for name in RESAMPLINGS if name in found]

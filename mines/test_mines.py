@@ -138,3 +138,64 @@ def test_a_footprint_takes_the_year_of_a_xu_polygon_in_another_block(con):
                "NULL::VARCHAR AS osm_id, NULL::MAP(VARCHAR, VARCHAR) AS source_tags, NULL::GEOMETRY AS geometry WHERE false)")
     rows = con.execute(f"SELECT source, since FROM ({sprout.features_query(tang, xu_block, landuse, xu_all=xu_all)})").fetchall()
     assert rows == [("tang", 2008)]
+
+
+# ---- tiles (task 03) ----------------------------------------------------------------
+
+tiles = batch.tiles_module()
+
+
+def seed_block(con, path: Path) -> Path:
+    con.execute(f"""COPY (SELECT * FROM (VALUES
+        ('xu', 'x1', 'mine', 'Big Pit', 'Op Co', 'copper', 2005, 1, 1.25::DOUBLE, ST_GeomFromText('{SQUARE}')),
+        ('osm', 'w2', 'quarry', NULL, NULL, NULL, NULL, NULL, 0.01::DOUBLE, ST_GeomFromText('{SQUARE}'))
+        ) t(source, source_id, kind, name, operator, resource, since, status, area_km2, geometry)) TO '{path}' (FORMAT parquet)""")
+    return path
+
+
+def test_each_seed_row_is_a_dot_a_shape_and_a_shape_with_its_card(con, tmp_path):
+    features = list(tiles.features_from(seed_block(con, tmp_path / "block.parquet"), con))
+    assert len(features) == 6  # three per row, each row once
+    dot, shape, card = features[:3]
+    assert dot["geometry"]["type"] == "Point"
+    assert [(f["tippecanoe"]["minzoom"], f["tippecanoe"]["maxzoom"]) for f in (dot, shape, card)] == [(2, 7), (8, 9), (10, 13)]
+    assert {f["tippecanoe"]["layer"] for f in features} == {"mines"}
+    assert dot["properties"] == shape["properties"] == {"source": "xu", "kind": "mine", "since": 2005}
+    assert card["properties"] == {"source": "xu", "kind": "mine", "since": 2005, "name": "Big Pit", "operator": "Op Co",
+                                  "resource": "copper", "area_km2": 1.25}
+    undated = features[3:]
+    assert all("since" not in f["properties"] for f in undated)  # an undated footprint shows in every year
+    assert undated[2]["properties"] == {"source": "osm", "kind": "quarry", "area_km2": 0.01}
+
+
+def test_the_tiles_plan_is_every_seed_block_with_rows():
+    seeds = {b: {"rows": 0} for b in batch.blocks.all_blocks()}
+    seeds["20S_020E"] = {"rows": 2216}
+    seeds["40N_000E"] = {"rows": 5}
+    assert batch.tiles_plan(None, seeds) == {"kind": "tiles", "blocks": ["40N_000E", "20S_020E"], "pilot": False}
+    assert batch.tiles_plan("20S_020E,30S_020E")["blocks"] == ["20S_020E", "30S_020E"]
+    del seeds["10S_020E"]
+    with pytest.raises(SystemExit):
+        batch.tiles_plan(None, seeds)
+
+
+def test_a_pilot_archive_goes_to_scratch_and_the_full_one_to_the_recipe():
+    assert batch.tiles_dest({"blocks": ["20S_020E"], "pilot": True}).startswith(batch.scratch())
+    assert batch.tiles_dest({"blocks": [], "pilot": False}) == "gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles"
+
+
+def test_the_archive_metadata_names_the_layer_zooms_and_every_source():
+    args = tiles.tippecanoe_args(Path("in.geojsons"), Path("out.pmtiles"))
+    assert args[args.index("-n") + 1] == "mines"
+    assert (args[args.index("-Z") + 1], args[args.index("-z") + 1]) == ("2", "13")
+    attribution = args[args.index("-A") + 1]
+    for source in ("Tang and Werner 2023", "Xu et al. 2026", "OpenStreetMap contributors"):
+        assert source in attribution
+
+
+def test_a_full_run_refuses_an_archive_extended_past_its_max_zoom(monkeypatch, tmp_path):
+    import pyramid
+
+    monkeypatch.setattr(pyramid, "read_archive", lambda _: [((z, 0, 0), b"x") for z in range(2, 15)])
+    with pytest.raises(SystemExit, match="past 13"):
+        batch.rb.publish_vector(tmp_path / "a.pmtiles", "gs://nowhere/a.pmtiles", False, 2, 13, exact_max=True)

@@ -167,3 +167,26 @@ The sprout is `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/`: COGs under `
 **Cost.** At spot prices of about $0.07 an hour for `e2-standard-4` and $0.045 for `e2-highmem-2`: seed about $0.05, sprout about $0.21 and about $0.01 of disk, pilots under $0.01. About $0.27 in all, under the revised estimate of $0.45–0.60: the sprout's empty and sparse blocks finished faster than the pilot's full ones. Storage: 0.43 GB of seed and 1.07 GB of sprout, about $0.035 a month.
 
 **Check.** Cut from the global blocks, Katanga matches task 01 cell for cell (439,419 marked, 370,695 dated) and in its seed rows by source and kind. Mpumalanga matches in every `sources` value (2,030,418 cells) and in its seed rows, except that 7 cells are dated 1990 that task 01 left undated: one mine-waste footprint and one Tang footprint meet a Xu polygon outside the window, which task 01 did not read. The pilot's scratch objects are deleted.
+
+## Task 03
+
+`mines/batch.py submit tiles` builds `mines.pmtiles` from the seed blocks as one task on the places Tippecanoe image (spot `e2-standard-8`): each row's three features from `mines/tiles.py`, written once from its own block, then one Tippecanoe run with the recipe's zooms and flags. A full run refuses to overwrite the archive or to publish one that Tippecanoe extended past zoom 13; it sets `Cache-Control: public, max-age=31536000, immutable` and runs a Range check (`roads/batch.py publish_vector`, shared with Water).
+
+### Jobs
+
+| Job | What | Output | Status / cancel |
+| --- | --- | --- | --- |
+| `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612051828` | tiles pilot, 20S_020E and 30S_020E | `gs://nature-watch-bucket/scratch/mines/tiles/pilot/mines-20S_020E-30S_020E.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+
+### Pilot, 5 December 2026
+
+`20S_020E` and `30S_020E`: 9,617 seed rows, 28,851 features, 4,483,331 bytes, zooms 2–13 with nothing past 13. Features read in 3.7 s, Tippecanoe 2.8 s, 7.2 s of task work (19 s run, 85 s with start-up), peak 0.34 GB.
+
+| Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tiles | 1 | 1 | 4 | 6 | 15 | 36 | 105 | 273 | 577 | 1,053 | 1,878 | 3,355 |
+| Largest tile (bytes) | 28,815 | 32,908 | 26,681 | 29,626 | 12,427 | 11,347 | 27,837 | 26,937 | 20,120 | 9,172 | 4,526 | 3,189 |
+
+**Window check.** Inside the windows (0.05° in from the edge), the distinct feature properties equal the task 01 window archive's: Katanga 697 at zoom 13, 696 at zoom 10 and 89 dots at zoom 7; Mpumalanga west of 29.9°E (the part in `30S_020E`) 1,389 at zooms 13 and 10. Renders over imagery at zoom 8 (also with `--year 2000`) and 13 of Katanga, Kolwezi, Mpumalanga and eMalahleni are in `data/mines/renders/pilot-*.png` (not committed).
+
+**Revised estimate.** The world has 45 times the pilot's rows: about 1.3 million features, 3–5 minutes to fetch and write them, and 5–25 minutes of Tippecanoe, where Europe's dense quarries make it drop dots at the low zooms. One spot `e2-standard-8` task for 10–35 minutes, about $0.02–0.05 with its disk, under the task 01 estimate of about $0.10. At 466 bytes a row the archive is about 0.2 GB, less where low zooms drop dots: 0.15–0.25 GB, under $0.01 a month.
