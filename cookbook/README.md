@@ -195,3 +195,25 @@ How the ranges were made:
 - **Tiles.** Power lines took 471 shards and stored 625 MB. Rail has fewer line cells: about 1.9 million rows at 22 cells a row in Gauteng and 200 in Gabon. The windows store 1.7–2.8 bytes a rail cell in the archive.
 
 One-off compute is about $0.35–0.90, and storage about $0.03 a month.
+
+## mines-2026-10-v1
+
+`recipes/mines-2026-10-v1.yaml` names the Mines seed, sprout and tiles: Tang and Werner 2023, Xu et al. 2026 version 3, and every OpenStreetMap quarry and landfill from Overture `base/land_use` release `2026-10-21.0`. The dataset comparison, the rules and the sample figures are in [`mines/README.md`](../mines/README.md).
+
+### Expected cost, written 5 December 2026 before any job
+
+Scaled from the task 01 sample and the Water and Energy runs. The land-use footers give 56,446,032 rows in 32 files, 18,896,180,582 compressed bytes (geometry 15.9 GB). A count of the `subtype` column gives 222,987 quarry and 58,082 landfill rows. They are spread through every row group, so the read takes most of the geometry column. With 74,548 Tang and 74,726 Xu polygons the seed is about 430,000 rows. Tang and Xu polygons centre in 225 10° blocks; quarries reach more. Reading Overture costs this project nothing. Storage is $0.023 per GB a month.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Seed (task 02) | DuckDB reads `base/land_use` once, 18.9 GB, keeps the quarry and landfill polygons, and adds Tang and Xu from `data/mines/` with each row's `since`, as GeoParquet by 10° block | spot `e2-standard-4`, 1–2 task-hours | about $0.08–0.15 | 0.2–0.3 GB (365–610 bytes a row in the windows), and Xu's year table | about $0.01 |
+| Sprout (task 02) | burn `sources` (six passes) and `since` per 10° block, with a VRT and STAC | spot `e2-highmem-2`, 5–10 task-hours | about $0.25–0.50 | 1.2–1.8 GB | about $0.03–0.04 |
+| Tiles (task 03) | one Tippecanoe run over the seed for `mines.pmtiles` | the laptop, or one spot `e2-standard-8` for under an hour | $0 or about $0.10 | 0.15–0.3 GB | under $0.01 |
+
+How the ranges were made:
+
+- **Seed.** The Energy seed read 13.9 GB and 159 million rows in about 1.3 machine-hours; Water's `base/water` read was 28.8 GB. Land use is between them in bytes and has a third of Energy's rows. The year rule joins each Tang and OpenStreetMap footprint with the Xu polygons it meets, block by block.
+- **Sprout.** As Water: a block's time is mostly its 40,000 × 40,000-cell arrays, here seven burns and two bands. The windows burned in about 1 second each; 300–450 blocks have mines. Each block COG carries about 3–4 MB of empty tiles across two bands, and the windows add 216–405 KB per 4 square degrees.
+- **Tiles.** The windows store about 0.47 KB a feature (966,825 bytes for 2,043 footprints, 346,682 for 740), and the denser low zooms of the world view drop features past the tile size limit.
+
+One-off compute is about $0.35–0.75, and storage about $0.05 a month.

@@ -35,6 +35,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "dams-2026-10-v1.yaml",
         "dams-2026-10-v2.yaml",
         "dams-2026-10-v3.yaml",
+        "mines-2026-10-v1.yaml",
         "places-ecoregions.yaml",
         "places-protected-areas.yaml",
         "places-recognitions.yaml",
@@ -288,3 +289,18 @@ def test_the_water_recipes_share_the_seeds_grid_and_archive():
     assert works["sprout"]["bands"]["kind"] == {0: "none", 1: "canal", 2: "weir", 3: "pipeline", 4: "wastewater"}
     assert set(works["works"]["kinds"]) == {"canal", "weir", "pipeline", "wastewater"}
     assert (dams["tiles"]["min_zoom"], dams["tiles"]["max_zoom"]) == (2, 13)
+
+
+def test_the_mines_recipe_names_its_sources_bands_and_tiles():
+    recipe = dict(load_recipes())["mines-2026-10-v1.yaml"]
+    assert set(recipe["sources"]) == {"tang", "xu", "overture"}
+    assert {s["licence"] for s in recipe["sources"].values()} == {"CC-BY-4.0", "ODbL-1.0"}
+    assert recipe["sources"]["overture"]["release"] == "2026-10-21.0"
+    assert recipe["mines"]["osm"]["classes"] == ["quarry", "landfill"]
+    assert list(recipe["mines"]["osm"]["groups"]) == ["ash", "mine_waste", "landfill"]
+    assert recipe["grid"] == {"crs": "EPSG:4326", "pixel_size_deg": 0.00025, "origin": [-180, 90], "dtype": "uint8"}
+    assert set(recipe["sprout"]["bands"]) == {"sources", "since"}
+    assert sorted(recipe["sprout"]["bands"]["sources"]) == [1, 2, 4, 8, 16, 32]
+    assert recipe["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/mines/2026-10/v1/"
+    assert recipe["tiles"]["path"] == "gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles"
+    assert recipe["tiles"]["layers"]["mines"] == {"point_max_zoom": 7, "card_min_zoom": 10}

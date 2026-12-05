@@ -1,0 +1,97 @@
+# Hand-edited catalog for the Mines layer (task 01 of the Mines parcel in naturewatch-app).
+# Mine footprints from Tang and Werner, Xu et al. and OpenStreetMap: a sprout on the stats grid and vector PMTiles.
+# The dataset comparison, the rules and the sample figures are in mines/README.md.
+# Sources, classes and the year selector chosen by the user on 5 December 2026; bands, tiles and card approved the
+# same day after the sample. mines/rules.py reads the rules below.
+id: mines-2026-10-v1
+title: Mine and quarry footprints, Tang and Werner 2023, Xu et al. 2026 and Overture release 2026-10-21.0
+sources:
+  tang:
+    name: Global mining footprint mapped from high-resolution satellite imagery
+    url: https://doi.org/10.5281/zenodo.7894216
+    release: v1
+    published: 2023-04-26
+    licence: CC-BY-4.0
+    attribution: Tang and Werner 2023 (doi:10.1038/s43247-023-00805-6)
+    # EASE-Grid equal area, 3D; brought to EPSG:4326 2D. Its Name field holds digitising placeholders only.
+    file: 74548_projected polygons.shp
+  xu:
+    name: Global Surface Mining and Land Reclamation of Time Series from 1985–2022
+    url: https://doi.org/10.5281/zenodo.22922125
+    release: version 3
+    published: 2026-09-23
+    licence: CC-BY-4.0
+    attribution: Xu et al. 2026 (doi:10.5194/essd-18-6293-2026)
+    file: Global_mine_polygons_74726/Global_mine_polygons_74726.shp
+    # Damaged and reclaimed km² per polygon and period, joined on polygon_id = Row.
+    years: polygon_year_damage_reclamation_74726.csv
+  overture:
+    name: Overture Maps base, land use (OpenStreetMap)
+    url: https://docs.overturemaps.org/guides/base/
+    release: 2026-10-21.0
+    licence: ODbL-1.0
+    attribution: © OpenStreetMap contributors, Overture Maps Foundation
+  # Maus et al. 2022 (CC BY-SA 4.0) was compared and left out; see mines/README.md.
+period: {start: 1985-01-01, end: 2026-10-21}
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+mines:
+  # Every Tang and Xu polygon, and every OpenStreetMap quarry and landfill polygon. Overture holds OpenStreetMap
+  # landuse=quarry, which mappers use for open pits as well as quarries, as resource_extraction/quarry, and mine
+  # waste as landfill/landfill. A landfill's group comes from landfill:waste, then its name; ash before mine waste.
+  osm:
+    theme: land_use
+    classes: [quarry, landfill]
+    groups:
+      ash: {tags: [ash], words: ["ash ", ash dump, ash dam, ash disposal]}
+      mine_waste:
+        tags: [tailings, overburden, mining_waste, rock, spoil, slag]
+        words: [tailing, slimes, discard, waste rock, rock dump, stockpile, spoil, slag, overburden, colliery, mine,
+                mining, residue, tsf]
+      # Every other landfill, municipal tips included.
+      landfill: {}
+  # The year from which the map shows a footprint. A Xu polygon's is the first period whose running total of damaged
+  # area reaches onset_share of its total; the five-year periods count as their last year. A Tang or OpenStreetMap
+  # footprint takes the earliest year of the Xu polygons it meets. A footprint with none is undated: shown every year.
+  since:
+    onset_share: 0.1
+    periods: {"1985_1990": 1990, "1991_1995": 1995, "1996_2000": 2000}
+    first_year: 2001
+    last_year: 2022
+  card:
+    name: name
+    operator: source_tags['operator']
+    resource: source_tags['resource']
+    area_km2: spheroid area
+seed:
+  id: seed-mines-2026-10-v1
+  path: gs://nature-watch-bucket/seeds/mines/2026-10/v1/
+  format: geoparquet
+  # One row per footprint, by 10° block of its bbox centre: source, source_id, kind (mine, quarry, mine_waste, ash,
+  # landfill), name, operator, resource, since, status (Xu), area_km2, geometry. Xu's year table is kept beside it.
+sprout:
+  id: mines-2026-10-v1
+  path: gs://nature-watch-bucket/sprouts/mines/2026-10/v1/
+  # A footprint marks the cells whose centre it holds.
+  burn: {polygons: cell_centre}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    # A bit per source covering the cell.
+    sources: {1: tang, 2: xu, 4: osm quarry, 8: osm mine_waste, 16: osm ash, 32: osm landfill}
+    # The earliest dated `since` of the footprints covering the cell, as year - 1900; 0 where none is dated.
+    since: {offset: 1900, none: 0}
+tiles:
+  path: gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles
+  scheme: pmtiles
+  format: mvt
+  min_zoom: 2
+  max_zoom: 13
+  layers:
+    # A footprint is a dot to point_max_zoom, then its polygon, both with `source`, `kind` and `since` for the year
+    # filter. From card_min_zoom the polygon carries the card.
+    mines: {point_max_zoom: 7, card_min_zoom: 10}
