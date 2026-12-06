@@ -178,7 +178,30 @@ The sprout is `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/`: COGs under `
 | --- | --- | --- | --- |
 | `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612051828` | tiles pilot, 20S_020E and 30S_020E, one feature per footprint | `gs://nature-watch-bucket/scratch/mines/tiles/pilot/mines-20S_020E-30S_020E.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
 | `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612061426` | tiles pilot again, merged (replaces the first pilot's archive) | as above | as above |
-| `mines-2026-10-tiles-202612061705` | full tiles, 297 blocks, submitted 6 December 2026 | `gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles, config `data/mines/batch/mines-2026-10-tiles-202612061705.json` | as above |
+| `mines-2026-10-tiles-202612061705` | full tiles, 297 blocks, submitted 6 December 2026 | `gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles`, config `data/mines/batch/mines-2026-10-tiles-202612061705.json` | as above |
+
+### Run, 6 December 2026
+
+Batch job `mines-2026-10-tiles-202612061705`, one spot `e2-standard-8` task: 297 seed blocks, 430,343 footprints in 332,117 clusters and 350,368 parts, 1,032,853 features. The footprints add up to 213,985.5 km² and their merged outlines to 133,716.7 km². `gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles`, 180,937,930 bytes, zooms 2–13 with nothing past 13. Fetch 40 s, merge 171 s (clustering 7 s), Tippecanoe 131 s; 349 s of task work (6 minutes run), peak 2.67 GB.
+
+| Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tiles | 13 | 39 | 118 | 331 | 984 | 2,879 | 7,982 | 20,747 | 47,619 | 94,107 | 160,597 | 252,799 |
+| Bytes | 1,026,159 | 1,234,805 | 1,402,259 | 1,578,071 | 1,795,518 | 2,144,417 | 6,466,830 | 10,105,108 | 20,970,430 | 30,121,423 | 42,615,331 | 60,354,203 |
+| Largest tile (bytes) | 405,532 | 283,871 | 170,015 | 65,897 | 29,574 | 13,449 | 30,371 | 25,964 | 28,098 | 15,276 | 11,680 | 7,529 |
+
+Tippecanoe dropped no feature at any zoom. Its metadata `strategies` record only tiny polygons gathered into small squares at zooms 8–13: 73,421 at 8, then 38,717, 22,769, 14,018, 8,262 and 4,815 at 13. The largest tile, at zoom 2, is under Mapbox's 500 KB limit.
+
+**Check.** A Range request answers 206 with the immutable cache header, and a GET with `Origin: http://localhost:5173` returns `Access-Control-Allow-Origin`. The metadata names the three sources' attribution and the `mines` layer. The zoom 13 parts, read from the published archive and rasterised on the sprout grid as in the pilot:
+
+| Window | Sprout cells | Tile cells | In both | Only one | Year differs | A sprout bit missing from the part |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Katanga (0.05° in) | 430,724 | 430,633 | 430,292 | 773 (771 on an outline) | 2 | 15 |
+| Mpumalanga west of 29.95°E | 1,801,001 | 1,800,940 | 1,800,280 | 1,381 (1,374 on an outline) | 24 | 42 |
+
+Every year and sources difference is on a boundary between two parts, as in the pilot. The user looked at the published archive in `mines/preview.py --remote` over Katanga, Mpumalanga and the Rhineland. The pilot and job scratch are deleted.
+
+**Cost.** About 0.1 hours of spot `e2-standard-8` at about $0.08 an hour with its disk: about $0.01, under the revised estimate of $0.02–0.05 and the task 01 estimate of about $0.10. The pilots cost under $0.01 together. Storage: 0.18 GB, under $0.01 a month.
 
 ### Merged pilot, 6 December 2026
 
