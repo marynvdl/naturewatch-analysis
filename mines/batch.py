@@ -260,8 +260,40 @@ def tiles_record(plan: dict) -> str:
     return gcs.gs_join(tiles_scratch(), f"pilot/mines-{'-'.join(plan['blocks'])}.json" if plan["pilot"] else "mines-all.json")
 
 
+def read_blocks(plan: dict) -> list[str]:
+    """The seed blocks to read: the plan's blocks, and for a pilot their neighbours, so every cluster of a pilot block
+    is whole."""
+    if not plan["pilot"]:
+        return plan["blocks"]
+    return list(dict.fromkeys(n for b in plan["blocks"] for n in [b, *blocks.neighbours(b)]))
+
+
+def write_features(con, mtiles, paths: list[str], only: set[str] | None, handle) -> dict:
+    """Cluster every row of these seed files at once, then write the merged features of the clusters whose home block
+    is in `only` (every home without it), block by block. Returns the counts."""
+    files = "[" + ", ".join(repr(p) for p in paths) + "]"
+    started = time.perf_counter()
+    rows = mtiles.load(con, f"read_parquet({files})")
+    homes = mtiles.cluster(con)
+    clustered = time.perf_counter()
+    totals = {"rows": rows, "features": 0, "footprints": 0, "clusters": 0, "parts": 0, "footprint_km2": 0.0,
+              "merged_km2": 0.0, "home_blocks": 0, "cluster_seconds": round(clustered - started, 1)}
+    for block in blocks.all_blocks():
+        if block not in homes or (only is not None and block not in only):
+            continue
+        for feature in mtiles.merged_features(con, homes[block]):
+            handle.write(json.dumps(feature) + "\n")
+            totals["features"] += 1
+        found = mtiles.counts(con)
+        for key in ("footprints", "clusters", "parts", "footprint_km2", "merged_km2"):
+            totals[key] = round(totals[key] + found[key], 1)
+        totals["home_blocks"] += 1
+        print(f"{block}: {found}, {totals['features']} features so far", flush=True)
+    return totals
+
+
 def run_tiles(plan: dict, work: Path) -> dict:
-    """Write each seed block's features, one Tippecanoe archive, then publish it."""
+    """Merge the footprints of the plan's blocks, write their features, one Tippecanoe archive, then publish it."""
     import subprocess
 
     rb.require_batch()
@@ -270,30 +302,25 @@ def run_tiles(plan: dict, work: Path) -> dict:
     started = time.perf_counter()
     cache = work / "seed"
     cache.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for block in read_blocks(plan):
+        record = rb.read_record(rb.seed_object(RECIPE, block, "json"))
+        if record and record.get("rows"):
+            paths.append(str(rb.fetch_seed(RECIPE, block, record, cache)))
+    fetched = time.perf_counter()
     con = rb.seedmod.connect(work, SHAPES["tiles"]["duckdb_memory"])
     geojson = work / "mines.geojsons"
-    written, rows = 0, 0
     with geojson.open("w") as handle:
-        for block in plan["blocks"]:
-            record = rb.read_record(rb.seed_object(RECIPE, block, "json"))
-            if not record or not record.get("rows"):
-                print(f"{block}: no seed rows", flush=True)
-                continue
-            local = rb.fetch_seed(RECIPE, block, record, cache)
-            for feature in mtiles.features_from(local, con):
-                handle.write(json.dumps(feature) + "\n")
-                written += 1
-            rows += record["rows"]
-            local.unlink()
-            print(f"{block}: {record['rows']} rows, {written} features so far", flush=True)
+        counts = write_features(con, mtiles, paths, set(plan["blocks"]) if plan["pilot"] else None, handle)
     read = time.perf_counter()
     archive = work / "mines.pmtiles"
     subprocess.run(mtiles.tippecanoe_args(geojson, archive), check=True)
     built = time.perf_counter()
     published = rb.publish_vector(archive, tiles_dest(plan), plan["pilot"], mtiles.MIN_ZOOM, mtiles.MAX_ZOOM, exact_max=True)
     result = {
-        **published, "blocks": len(plan["blocks"]), "rows": rows, "features_written": written,
-        "read_seconds": round(read - started, 1), "tippecanoe_seconds": round(built - read, 1),
+        **published, "blocks_read": len(paths), **counts,
+        "fetch_seconds": round(fetched - started, 1), "merge_seconds": round(read - fetched, 1),
+        "tippecanoe_seconds": round(built - read, 1),
         "wall_seconds": round(time.perf_counter() - started, 1), "peak_memory_bytes": rb.seedmod.peak_memory_bytes(),
         "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

@@ -100,10 +100,12 @@ tiles:
   # covering each part, the sprout's rule; a part is undated only where no dated footprint covers it. A cluster belongs
   # to the block that holds its bbox centre, and is built from the seed rows of that block and its neighbours.
   merge:
-    # Every part: `sources` (the sprout's bits of the footprints meeting it), `kind` (the first of kind_order among
-    # them) and `since`.
+    # Parts are split by kind too (chosen by the user on 6 December 2026, after the window build drew whole mines as
+    # mine waste): each place takes the first of kind_order among the footprints covering it, so a dump inside a mine
+    # outline is its own part. Every part: `sources` (the sprout's bits of the footprints meeting it), `kind` and `since`.
     kind_order: [mine_waste, ash, mine, quarry, landfill]
-    # One dot per cluster, at a point on its largest part, with the cluster's `sources`, `kind` and earliest `since`.
+    # One dot per cluster, at a point on its largest part, with the cluster's `sources` and earliest `since`, and the
+    # largest part's `kind`.
     dot: largest part
     # From card_min_zoom: the distinct names, operators and resources of the cluster's footprints, joined by "; ",
     # and the cluster's merged area in km² (spheroid).

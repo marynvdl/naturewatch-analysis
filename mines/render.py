@@ -88,8 +88,8 @@ def check(name: str, bbox, zoom: int) -> Image.Image:
 
 # Placeholder colours, one ochre hue by shade: satellite footprints darkest, then quarries, mine waste, and greys for
 # ash and other landfill. Task 04 in naturewatch-app chooses the map colours.
-SAMPLE = {("tang", "mine"): (120, 60, 10), ("xu", "mine"): (120, 60, 10), ("osm", "quarry"): (180, 95, 20),
-          ("osm", "mine_waste"): (225, 150, 60), ("osm", "ash"): (110, 110, 110), ("osm", "landfill"): (170, 160, 140)}
+SAMPLE = {"mine": (120, 60, 10), "quarry": (180, 95, 20), "mine_waste": (225, 150, 60), "ash": (110, 110, 110),
+          "landfill": (170, 160, 140)}  # by kind: the merged archive has one kind a part
 
 
 def sample(name: str, zoom: int, bbox, scale: int, year: int | None) -> Image.Image:
@@ -115,7 +115,7 @@ def sample(name: str, zoom: int, bbox, scale: int, year: int | None) -> Image.Im
         props, geometry = feature["properties"], feature["geometry"]
         if year is not None and props.get("since") and props["since"] > year:
             continue
-        colour = SAMPLE[(props["source"], props["kind"])]
+        colour = SAMPLE[props["kind"]]
         if geometry["type"] == "Point":
             x, y = px([geometry["coordinates"]])[0]
             draw.ellipse((x - 1.5, y - 1.5, x + 1.5, y + 1.5), fill=(*colour, 255))

@@ -145,27 +145,88 @@ def test_a_footprint_takes_the_year_of_a_xu_polygon_in_another_block(con):
 tiles = batch.tiles_module()
 
 
-def seed_block(con, path: Path) -> Path:
-    con.execute(f"""COPY (SELECT * FROM (VALUES
-        ('xu', 'x1', 'mine', 'Big Pit', 'Op Co', 'copper', 2005, 1, 1.25::DOUBLE, ST_GeomFromText('{SQUARE}')),
-        ('osm', 'w2', 'quarry', NULL, NULL, NULL, NULL, NULL, 0.01::DOUBLE, ST_GeomFromText('{SQUARE}'))
-        ) t(source, source_id, kind, name, operator, resource, since, status, area_km2, geometry)) TO '{path}' (FORMAT parquet)""")
+def box(x0, y0, x1, y1) -> str:
+    return f"POLYGON(({x0} {y0}, {x0} {y1}, {x1} {y1}, {x1} {y0}, {x0} {y0}))"
+
+
+def seed_file(con, path: Path, rows) -> Path:
+    """rows: (source, kind, since, name, operator, resource, wkt)."""
+    values = ", ".join(
+        f"('{s}', '{k}', {'NULL' if y is None else y}::INTEGER, {repr(n) if n else 'NULL'}, {repr(o) if o else 'NULL'}, "
+        f"{repr(r) if r else 'NULL'}, ST_GeomFromText('{w}'))" for s, k, y, n, o, r, w in rows)
+    con.execute(f"COPY (SELECT * FROM (VALUES {values}) t(source, kind, since, name, operator, resource, geometry)) "
+                f"TO '{path}' (FORMAT parquet)")
     return path
 
 
-def test_each_seed_row_is_a_dot_a_shape_and_a_shape_with_its_card(con, tmp_path):
-    features = list(tiles.features_from(seed_block(con, tmp_path / "block.parquet"), con))
-    assert len(features) == 6  # three per row, each row once
-    dot, shape, card = features[:3]
-    assert dot["geometry"]["type"] == "Point"
-    assert [(f["tippecanoe"]["minzoom"], f["tippecanoe"]["maxzoom"]) for f in (dot, shape, card)] == [(2, 7), (8, 9), (10, 13)]
-    assert {f["tippecanoe"]["layer"] for f in features} == {"mines"}
-    assert dot["properties"] == shape["properties"] == {"source": "xu", "kind": "mine", "since": 2005}
-    assert card["properties"] == {"source": "xu", "kind": "mine", "since": 2005, "name": "Big Pit", "operator": "Op Co",
-                                  "resource": "copper", "area_km2": 1.25}
-    undated = features[3:]
-    assert all("since" not in f["properties"] for f in undated)  # an undated footprint shows in every year
-    assert undated[2]["properties"] == {"source": "osm", "kind": "quarry", "area_km2": 0.01}
+# A: a Xu mine from 2005. B: an undated OpenStreetMap dump inside it. C: a Tang mine from 2010 overlapping A's east
+# side. D: an undated quarry on its own. E: a quarry touching D along an edge only.
+MINE = [
+    ("xu", "mine", 2005, None, None, None, box(0, 0, 0.002, 0.002)),
+    ("osm", "mine_waste", None, "Dump", "Op Co", None, box(0.0005, 0.0005, 0.0015, 0.0015)),
+    ("tang", "mine", 2010, None, None, None, box(0.0015, 0, 0.0025, 0.002)),
+    ("osm", "quarry", None, "Q", None, "granite", box(0.01, 0.01, 0.011, 0.011)),
+    ("osm", "quarry", None, None, None, None, box(0.011, 0.01, 0.012, 0.011)),
+]
+
+
+@pytest.fixture
+def merged(tmp_path):
+    con = tiles.connect()
+    tiles.load(con, f"read_parquet('{seed_file(con, tmp_path / 'seed.parquet', MINE)}')")
+    homes = tiles.cluster(con)
+    return con, [c for cs in homes.values() for c in cs]
+
+
+def test_overlapping_footprints_form_one_cluster_and_touching_ones_do_not(merged):
+    con, clusters = merged
+    assert len(clusters) == 3
+    features = list(tiles.merged_features(con, clusters))
+    dots = [f for f in features if f["geometry"]["type"] == "Point"]
+    assert len(dots) == 3  # one dot per cluster
+
+
+def test_parts_split_by_earliest_year_and_by_kind(merged):
+    con, clusters = merged
+    tiles.parts(con, clusters)
+    parts = con.execute("""SELECT since, kind, sources, round(ST_Area(geometry) * 1e6, 3)
+        FROM m_parts WHERE kind <> 'quarry' ORDER BY since, kind""").fetchall()
+    # The dump is its own part, dated 2005 by the Xu mine around it, with both sources' bits (xu 2 + osm mine waste 8).
+    # The rest of A is mine from 2005, with Tang's bit where C overlaps it; C beyond A is mine from 2010, Tang only.
+    assert [(y, k, b) for y, k, b, _ in parts] == [(2005, "mine", 3), (2005, "mine_waste", 10), (2010, "mine", 1)]
+    assert [a for *_, a in parts] == pytest.approx([3.0, 1.0, 1.0], rel=0.02)  # in 1e-6 square degrees
+    undated = con.execute("SELECT since, sources FROM m_parts WHERE kind = 'quarry' ORDER BY sources").fetchall()
+    assert undated == [(None, 4), (None, 4)]  # undated only where no dated footprint covers
+
+
+def test_the_dot_takes_the_largest_part_kind_and_the_cluster_card(merged):
+    con, clusters = merged
+    features = list(tiles.merged_features(con, clusters))
+    mine_dot = next(f for f in features if f["geometry"]["type"] == "Point" and f["properties"]["sources"] == 11)
+    assert mine_dot["properties"] == {"sources": 11, "kind": "mine", "since": 2005}
+    x, y = mine_dot["geometry"]["coordinates"]
+    assert 0 <= x <= 0.002 and 0 <= y <= 0.002  # on A less the dump, the largest part
+    cards = [f for f in features if f["tippecanoe"]["minzoom"] == 10]
+    plain = [f for f in features if f["tippecanoe"]["minzoom"] == 8]
+    assert len(cards) == len(plain) == 5  # three mine parts and two quarries
+    assert all(set(f["properties"]) <= {"sources", "kind", "since"} for f in plain)  # the card only from zoom 10
+    dump = next(f for f in cards if f["properties"]["kind"] == "mine_waste")
+    assert dump["properties"]["names"] == "Dump" and dump["properties"]["operators"] == "Op Co"
+    assert dump["properties"]["area_km2"] == pytest.approx(5 * 111.32 * 110.57 * 1e-6, rel=0.02)  # the whole cluster
+    assert [f["tippecanoe"]["maxzoom"] for f in (mine_dot, plain[0], cards[0])] == [7, 9, 13]
+
+
+def test_a_cluster_crossing_a_block_edge_is_written_once(con, tmp_path):
+    import io
+
+    # X is centred in 20S_020E, Y in 20S_030E; their cluster's bbox centre (30.0005°E) is in 20S_030E.
+    west = seed_file(con, tmp_path / "20S_020E.parquet", [("xu", "mine", 2001, None, None, None, box(29.999, -15, 30.0005, -14.999))])
+    east = seed_file(con, tmp_path / "20S_030E.parquet", [("tang", "mine", None, None, None, None, box(30.0, -15, 30.002, -14.999))])
+    written = {}
+    for block in ("20S_020E", "20S_030E"):
+        handle = io.StringIO()
+        written[block] = batch.write_features(tiles.connect(), tiles, [str(west), str(east)], {block}, handle)["clusters"]
+    assert written == {"20S_020E": 0, "20S_030E": 1}
 
 
 def test_the_tiles_plan_is_every_seed_block_with_rows():

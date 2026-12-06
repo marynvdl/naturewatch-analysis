@@ -170,17 +170,40 @@ The sprout is `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/`: COGs under `
 
 ## Task 03
 
-`mines/batch.py submit tiles` builds `mines.pmtiles` from the seed blocks as one task on the places Tippecanoe image (spot `e2-standard-8`): each row's three features from `mines/tiles.py`, written once from its own block, then one Tippecanoe run with the recipe's zooms and flags. A full run refuses to overwrite the archive or to publish one that Tippecanoe extended past zoom 13; it sets `Cache-Control: public, max-age=31536000, immutable` and runs a Range check (`roads/batch.py publish_vector`, shared with Water).
+`mines/batch.py submit tiles` builds `mines.pmtiles` from the seed blocks as one task on the places Tippecanoe image (spot `e2-standard-8`). It loads the seed rows (for a pilot, its blocks and their neighbours), merges overlapping footprints as the recipe's `tiles.merge` block says (`mines/tiles.py`), writes each cluster's features from its home block, then runs Tippecanoe once with the recipe's zooms and flags. The overlap test joins bounding boxes first: DuckDB 2.0 runs `ST_Intersects` in a join as a nested loop, 123 s for the 18,085 rows around the pilot blocks against 0.1 s. A full run refuses to overwrite the archive or to publish one that Tippecanoe extended past zoom 13; it sets `Cache-Control: public, max-age=31536000, immutable` and runs a Range check (`roads/batch.py publish_vector`, shared with Water).
 
 ### Jobs
 
 | Job | What | Output | Status / cancel |
 | --- | --- | --- | --- |
-| `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612051828` | tiles pilot, 20S_020E and 30S_020E | `gs://nature-watch-bucket/scratch/mines/tiles/pilot/mines-20S_020E-30S_020E.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+| `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612051828` | tiles pilot, 20S_020E and 30S_020E, one feature per footprint | `gs://nature-watch-bucket/scratch/mines/tiles/pilot/mines-20S_020E-30S_020E.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+| `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612061426` | tiles pilot again, merged (replaces the first pilot's archive) | as above | as above |
 
-### Pilot, 5 December 2026
+### Merged pilot, 6 December 2026
 
-`20S_020E` and `30S_020E`: 9,617 seed rows, 28,851 features, 4,483,331 bytes, zooms 2–13 with nothing past 13. Features read in 3.7 s, Tippecanoe 2.8 s, 7.2 s of task work (19 s run, 85 s with start-up), peak 0.34 GB.
+`20S_020E` and `30S_020E`, read with their ten neighbours (18,085 rows). The clusters homed in the two blocks hold 9,623 footprints, 6 more than the blocks' own 9,617 rows: footprints across a block edge that join a cluster centred inside. 4,710 clusters, 5,949 parts, 16,608 features. The footprints add up to 9,838.0 km² and their merged outlines to 5,125.7 km². 3,307,822 bytes, zooms 2–13 with nothing past 13. Fetch 1.6 s, merge 6.8 s (clustering 1.5 s), Tippecanoe 2.4 s; 11.2 s of task work (24 s run), peak 0.41 GB.
+
+| Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tiles | 1 | 1 | 4 | 6 | 15 | 36 | 105 | 273 | 577 | 1,053 | 1,878 | 3,355 |
+| Largest tile (bytes) | 17,303 | 19,454 | 15,220 | 16,471 | 6,773 | 5,928 | 19,325 | 17,552 | 11,253 | 5,566 | 3,011 | 2,299 |
+
+**Kinds.** Drawn area against what each kind's own footprints cover, in km²: mine waste 635.3 of 635.3, ash 57.4 of 57.4, mine 3,769.5 of 4,380.6, quarry 593.1 of 1,669.7, landfill 70.4 of 238.5. A dump or ash dam is always its own part; a quarry or landfill inside a satellite mine outline is drawn as mine, as `kind_order` says. Dots: 2,043 mine, 1,715 quarry, 654 landfill, 273 mine waste, 25 ash. The longest card field is 243 characters (the 14 names at Tenke Fungurume).
+
+**Sprout check.** The zoom 13 parts, rasterised on the sprout grid by cell centre, against the sprout blocks:
+
+| Window | Sprout cells | Tile cells | In both | Only one | Year differs | A sprout bit missing from the part |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Katanga (0.05° in) | 430,724 | 430,650 | 430,298 | 778 (776 on an outline) | 1 | 15 |
+| Mpumalanga west of 29.95°E | 1,801,001 | 1,800,973 | 1,800,292 | 1,390 (1,382 on an outline) | 21 | 42 |
+
+Every year and sources difference is on a boundary between two parts, where the tiles are simplified (`--simplification=4`, about 5 m at zoom 13) and the sprout tests 28 m cell centres. Renders over imagery are in `data/mines/renders/merged-*.png` (not committed): at Kolwezi and eMalahleni the dumps stand out from the pits around them.
+
+**Revised estimate.** The world has 45 times the pilot's home footprints: about 5–10 minutes to load and cluster the 430,343 rows and write the parts, and 5–15 minutes of Tippecanoe. One spot `e2-standard-8` task for 15–30 minutes, about $0.02–0.05 with its disk. At 344 bytes a footprint the archive is about 0.15 GB, less where low zooms drop dots: 0.1–0.2 GB, under $0.01 a month.
+
+### First pilot, 5 December 2026, one feature per footprint
+
+Superseded by the merge. `20S_020E` and `30S_020E`: 9,617 seed rows, 28,851 features, 4,483,331 bytes, zooms 2–13 with nothing past 13. Features read in 3.7 s, Tippecanoe 2.8 s, 7.2 s of task work (19 s run, 85 s with start-up), peak 0.34 GB.
 
 | Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
