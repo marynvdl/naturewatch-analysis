@@ -178,6 +178,7 @@ The sprout is `gs://nature-watch-bucket/sprouts/mines/2026-10/v1/`: COGs under `
 | --- | --- | --- | --- |
 | `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612051828` | tiles pilot, 20S_020E and 30S_020E, one feature per footprint | `gs://nature-watch-bucket/scratch/mines/tiles/pilot/mines-20S_020E-30S_020E.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
 | `mines-2026-10-tiles-pilot-20s-020e-30s-020e-202612061426` | tiles pilot again, merged (replaces the first pilot's archive) | as above | as above |
+| `mines-2026-10-tiles-202612061705` | full tiles, 297 blocks, submitted 6 December 2026 | `gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles, config `data/mines/batch/mines-2026-10-tiles-202612061705.json` | as above |
 
 ### Merged pilot, 6 December 2026
 
