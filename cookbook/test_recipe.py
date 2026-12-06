@@ -304,3 +304,6 @@ def test_the_mines_recipe_names_its_sources_bands_and_tiles():
     assert recipe["sprout"]["path"] == "gs://nature-watch-bucket/sprouts/mines/2026-10/v1/"
     assert recipe["tiles"]["path"] == "gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles"
     assert recipe["tiles"]["layers"]["mines"] == {"point_max_zoom": 7, "card_min_zoom": 10}
+    merge = recipe["tiles"]["merge"]
+    assert sorted(merge["kind_order"]) == sorted(["mine", "quarry", "mine_waste", "ash", "landfill"])
+    assert merge["card"] == ["names", "operators", "resources", "area_km2"]

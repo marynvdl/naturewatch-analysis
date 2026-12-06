@@ -92,6 +92,19 @@ tiles:
   min_zoom: 2
   max_zoom: 13
   layers:
-    # A footprint is a dot to point_max_zoom, then its polygon, both with `source`, `kind` and `since` for the year
-    # filter. From card_min_zoom the polygon carries the card.
+    # A mine is a dot to point_max_zoom, then its merged outline in parts; from card_min_zoom each part carries the card.
     mines: {point_max_zoom: 7, card_min_zoom: 10}
+  # Overlapping footprints are merged before tiling, as the sprout marks each cell once (chosen by the user on
+  # 6 December 2026, after the pilot found 68% of footprints overlapping another). A cluster is a set of footprints
+  # joined by overlaps. It is drawn as its union, split into parts by the earliest dated `since` of the footprints
+  # covering each part, the sprout's rule; a part is undated only where no dated footprint covers it. A cluster belongs
+  # to the block that holds its bbox centre, and is built from the seed rows of that block and its neighbours.
+  merge:
+    # Every part: `sources` (the sprout's bits of the footprints meeting it), `kind` (the first of kind_order among
+    # them) and `since`.
+    kind_order: [mine_waste, ash, mine, quarry, landfill]
+    # One dot per cluster, at a point on its largest part, with the cluster's `sources`, `kind` and earliest `since`.
+    dot: largest part
+    # From card_min_zoom: the distinct names, operators and resources of the cluster's footprints, joined by "; ",
+    # and the cluster's merged area in km² (spheroid).
+    card: [names, operators, resources, area_km2]
