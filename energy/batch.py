@@ -84,7 +84,7 @@ SHAPES = {
 }
 TILE_CODE_FILES = (*rb.TILE_CODE_FILES, "sprout/cropland.py")
 SITE_CODE_FILES = (*CODE_FILES, "energy/tiles.py", *rb.TILE_CODE_FILES)
-SITES_IMAGE = "europe-west1-docker.pkg.dev/nature-watch-387210/places/places-tippecanoe:2.79.0"  # GDAL 3.11.4, Tippecanoe 2.79.0
+SITES_IMAGE = rb.VECTOR_IMAGE
 
 
 def scratch() -> str:

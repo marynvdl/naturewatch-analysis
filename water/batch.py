@@ -82,23 +82,13 @@ CODE_FILES = (
 )
 RECIPE_COPIES = [f"cookbook/recipes/{r['id']}.json" for r in RECIPES.values()]
 TILE_CODE_FILES = (*CODE_FILES, "water/tiles.py", *rb.TILE_CODE_FILES)
-TILES_IMAGE = "europe-west1-docker.pkg.dev/nature-watch-387210/places/places-tippecanoe:2.79.0"  # GDAL 3.11.4, Tippecanoe 2.79.0
-CACHE_CONTROL = "public, max-age=31536000, immutable"  # as tiles/shards.py
+TILES_IMAGE = rb.VECTOR_IMAGE
 SHAPES = {
     "seed": {**rb.SHAPES["seed"]},
     # Four 40,000 × 40,000 byte bands, two at a time: 3.2 GB, plus DuckDB.
     "sprout": {**rb.SHAPES["sprout"]},
     # One task: the features of every block, then Tippecanoe, as energy's power-sites.
-    "tiles": {
-        "machine": "e2-standard-8",
-        "cpu_milli": "8000",
-        "memory_mib": "30720",
-        "duckdb_memory": "12GB",
-        "disk_gb": 100,
-        "disk_type": "pd-standard",
-        "max_run_seconds": 6 * 3600,
-        "max_retries": 1,
-    },
+    "tiles": {**rb.SHAPES["vector"]},
 }
 
 
@@ -340,7 +330,7 @@ def run_tiles(plan: dict, work: Path) -> dict:
 
     rb.require_batch()
     wtiles = tiles_module()
-    import global_cropland as store  # tiles/global_cropland.py: upload, cache header, Range check
+    import global_cropland as store  # tiles/global_cropland.py: write_json
     started = time.perf_counter()
     work.mkdir(parents=True, exist_ok=True)
     caches = {"infra": work / "seed-infra", "water": work / "seed-water"}
@@ -380,29 +370,14 @@ def run_tiles(plan: dict, work: Path) -> dict:
     archive = work / "water.pmtiles"
     subprocess.run(wtiles.tippecanoe_args(geojson, archive), check=True)
     built = time.perf_counter()
-    by_zoom: dict[int, dict] = {}
-    for (z, _x, _y), data in wtiles.pyramid.read_archive(archive):
-        stat = by_zoom.setdefault(z, {"tiles": 0, "bytes": 0, "largest": 0})
-        stat["tiles"] += 1
-        stat["bytes"] += len(data)
-        stat["largest"] = max(stat["largest"], len(data))
-    zooms = sorted(by_zoom)
-    if not zooms or zooms[0] > wtiles.MIN_ZOOM or zooms[-1] < wtiles.MAX_ZOOM:
-        raise SystemExit(f"the archive holds zooms {zooms}, expected {wtiles.MIN_ZOOM}–{wtiles.MAX_ZOOM}")
-    dest = tiles_dest(plan)
-    if not plan["pilot"] and store.exists(dest):
-        raise SystemExit(f"{dest} exists: not overwritten")
-    store.upload_archive(archive, dest)
+    published = rb.publish_vector(archive, tiles_dest(plan), plan["pilot"], wtiles.MIN_ZOOM, wtiles.MAX_ZOOM)
     result = {
-        "archive": dest, "blocks": len(order), "features_written": written,
+        "archive": published["archive"], "blocks": len(order), "features_written": written,
         "rows": {k: sum(r[k] for r in by_block.values()) for k in ("dams", "works")},
-        "bytes": archive.stat().st_size, "zooms": {str(z): by_zoom[z] for z in zooms},
+        "bytes": published["bytes"], "zooms": published["zooms"],
         "read_seconds": round(read - started, 1), "tippecanoe_seconds": round(built - read, 1),
+        **{k: published[k] for k in ("range_check", "cache_control") if k in published},
     }
-    if not plan["pilot"]:
-        store.set_cache_control(dest, CACHE_CONTROL)
-        result["range_check"] = store.check_range(dest)
-        result["cache_control"] = CACHE_CONTROL
     result.update(wall_seconds=round(time.perf_counter() - started, 1), peak_memory_bytes=rb.seedmod.peak_memory_bytes(),
                   written=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     record = gcs.gs_join(tiles_scratch(), ("pilot/" if plan["pilot"] else "") + f"water-{'-'.join(order) if plan['pilot'] else 'all'}.json")
