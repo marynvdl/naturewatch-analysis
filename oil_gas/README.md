@@ -221,3 +221,4 @@ figures the global run is checked against.
 | `oil-gas-2026-10-seed-pilot-202612090930` | seed pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W, spot `e2-highmem-2` | `gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/` and `gs://nature-watch-bucket/seeds/oil-gas-sites/2026-10/v1/` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
 | `oil-gas-2026-10-sprout-pilot-202612091317` | sprout pilot; failed in 7 s, before any block: DuckDB had no work folder |  |  |
 | `oil-gas-2026-10-sprout-pilot-202612091322` | sprout pilot, the same four blocks, spot `e2-highmem-2` | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
+| `oil-gas-2026-10-seed-pilot-202612091331` | seed pilot rerun, the same four blocks, after the merge kept each run whole (the first pilot's lines came out in 300–600 m parts on Linux, and were deleted) | the seed paths | as above |
