@@ -285,6 +285,7 @@ def burn_layer(con, layer: str, paths: list[str], block: str, work: Path, pilot:
 
 def run_sprout(plan: dict, work: Path, pilot: bool) -> None:
     rb.require_batch()
+    work.mkdir(parents=True, exist_ok=True)  # DuckDB's home directory
     con = rb.seedmod.connect(work, SHAPES["sprout"]["duckdb_memory"])
     gcs.gdal.SetCacheMax(256 * 1024 * 1024)
     order = rb.task_blocks(plan)
