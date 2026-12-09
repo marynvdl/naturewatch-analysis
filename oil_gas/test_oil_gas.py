@@ -293,3 +293,15 @@ def test_a_cut_line_keeps_each_run_whole(con):
     sprout.merge(con)
     parts = con.execute("SELECT round(ST_Length(g)) FROM kept WHERE source = 'ogim' ORDER BY ST_XMin(g)").fetchall()
     assert len(parts) == 2 and 1000 < parts[0][0] < 2000 and 1000 < parts[1][0] < 2000
+
+
+def test_a_block_with_only_a_gem_terminal_keeps_its_columns(con, tmp_path):
+    """The sites of a block with a GEM LNG unit and no OGIM site: the union names its columns whichever part is first."""
+    lng = tmp_path / "lng.parquet"
+    box = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)}"
+    con.execute(f"""COPY (SELECT 'U1' AS UnitID, 'Bay terminal' AS TerminalName, 'Train 1' AS UnitName, 'Op' AS Operator,
+        'Owner' AS Owner, 'operating' AS Status, '2011' AS ActualStartYear, *, {box} AS geometry_bbox
+        FROM (SELECT ST_Point(5.0, 5.0) AS geometry)) TO '{lng}'""")
+    result = batch.write_block(con, {"gem_lng": str(lng)}, [], "00N_000E", tmp_path)
+    assert result["oil-gas-sites"]["by_kind"] == {"lng": 1}
+    assert result["pipelines"]["rows"] == 0

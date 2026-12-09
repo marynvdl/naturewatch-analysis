@@ -342,7 +342,9 @@ def build_sites(con, src: dict[str, str], crs: str) -> int:
         parts.append("SELECT NULL::VARCHAR AS source, NULL::VARCHAR AS source_id, NULL::VARCHAR AS kind, "
                      "NULL::VARCHAR AS name, NULL::VARCHAR AS operator, NULL::VARCHAR AS owner, NULL::VARCHAR AS status, "
                      "false AS proposed, NULL::INTEGER AS since, ST_Point(0, 0) AS geometry WHERE false")
-    con.execute("CREATE OR REPLACE TABLE site_rows AS " + " UNION ALL ".join(parts))
+    # Every part names its columns, so the union does not depend on which sources a window or block holds.
+    named = " UNION ALL ".join(f"SELECT * FROM ({part}) AS t({', '.join(SITE_COLUMNS)}, geometry)" for part in parts)
+    con.execute("CREATE OR REPLACE TABLE site_rows AS " + named)
     replaced = 0
     if lng:
         replaced = con.execute(f"""
