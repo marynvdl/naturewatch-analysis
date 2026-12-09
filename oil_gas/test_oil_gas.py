@@ -197,3 +197,86 @@ def test_burn_lines_touch_every_cell(con, tmp_path):
     mask = sprout.burn(con, "SELECT geometry FROM l", bounds, "1", tmp_path, True)
     # Rows run north to south, so the line is the anti-diagonal.
     assert mask.shape == (40, 40) and np.fliplr(mask).trace() == 40
+
+
+# ---- the global run: oil_gas/batch.py ----------------------------------------------------------
+
+
+batch = _load("batch")
+
+
+def test_a_pilot_plan_runs_each_block_as_its_own_task():
+    plan = batch.make_plan("seed", "00N_000E,30N_110W")
+    assert plan == {"kind": "seed", "groups": [["00N_000E"], ["30N_110W"]], "pilot": True}
+
+
+def test_the_seed_weights_cover_every_block_and_count_the_margin():
+    weights = batch.seed_weights({"30N_110W": {"weight": 1000.0}}, {"30N_100W": {"by_subtype": {"utility": 5000}}})
+    assert len(weights) == 648 and min(weights.values()) == 100
+    assert weights["30N_110W"] == 1000 + 100 + 100  # its own lines and its neighbour's utility rows
+    assert weights["40N_120W"] == 1000 * 0.05 + 100  # a neighbour's lines, for the margin
+    groups = batch.blocks.groups(weights, batch.TASKS, 100.0)
+    assert sum(len(g) for g in groups) == 648 and len(groups) <= batch.TASKS
+
+
+def test_the_sprout_weights_count_neighbours_and_skip_empty_blocks():
+    weights = batch.sprout_weights({"30N_110W": {"rows": 10}}, {"30N_110W": {"rows": 5}})
+    assert weights["30N_110W"] == weights["40N_100W"] == 200_015
+    assert weights["00N_000E"] == 0
+
+
+def test_the_margin_holds_every_cut_and_is_clamped_to_the_world():
+    west, south, east, north = batch.region((0.0, 60.0, 10.0, 70.0))
+    assert south == pytest.approx(60 - 10_000 / 111_320)
+    # At 70°N a degree of longitude is about 38 km, so the margin is wider there.
+    assert east - 10 == pytest.approx(10_000 / (111_320 * np.cos(np.radians(70))))
+    assert batch.region((170.0, 80.0, 180.0, 90.0))[2:] == (180.0, 90.0)
+    assert batch.MARGIN_M >= 3 * rules.MERGE_M and batch.MARGIN_M >= 2 * rules.UNTAGGED_WITHIN_M
+
+
+def test_a_point_on_a_block_edge_is_in_one_block(con):
+    def inside(block, x, y):
+        sql = batch.in_block_sql(batch.blocks.bounds(block), "g")
+        return con.execute(f"SELECT {sql} FROM (SELECT ST_Point({x}, {y}) AS g)").fetchone()[0]
+
+    assert inside("00N_010E", 10, 5) and not inside("00N_000E", 10, 5)
+    assert inside("80N_170E", 180, 90)
+
+
+def test_the_neighbour_filter_keeps_rows_that_reach_the_block(con, tmp_path):
+    path = tmp_path / "rows.parquet"
+    con.execute(f"""COPY (SELECT * FROM (VALUES ('in', {{'xmin': 1.0, 'ymin': 1.0, 'xmax': 2.0, 'ymax': 2.0}}),
+        ('touching', {{'xmin': 10.0, 'ymin': 1.0, 'xmax': 11.0, 'ymax': 2.0}}),
+        ('far', {{'xmin': 10.5, 'ymin': 1.0, 'xmax': 11.0, 'ymax': 2.0}})) t(name, bbox)) TO '{path}'""")
+    kept = con.execute(f"SELECT name FROM {batch.rb.neighbour_filter([str(path)], (0.0, 0.0, 10.0, 10.0), 0.001)} "
+                       f"ORDER BY 1").fetchall()
+    assert kept == [("in",), ("touching",)]
+
+
+def _source_files(con, tmp_path):
+    """An OpenStreetMap gas line from 9.5°E to 10.5°E at 5°N, across the edge of 00N_000E and 00N_010E, and an OGIM
+    line 100 m north of it: the OGIM line is cut in both blocks, and the OpenStreetMap line kept in two parts."""
+    osm, ogim = tmp_path / "osm.parquet", tmp_path / "ogim.parquet"
+    box = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)}"
+    con.execute(f"""COPY (SELECT 'w1' AS id, 'utility' AS subtype, 'pipeline' AS class, 'Gas line' AS name,
+        'w1' AS osm_id, MAP {{'substance': 'gas'}} AS source_tags, *, {box} AS bbox
+        FROM (SELECT ST_GeomFromText('LINESTRING (9.5 5, 10.5 5)') AS geometry)) TO '{osm}'""")
+    con.execute(f"""COPY (SELECT 1 AS OGIM_ID, 'N/A' AS FAC_NAME, 'GAS TRANSMISSION' AS FAC_TYPE,
+        'OPERATIONAL' AS OGIM_STATUS, 'N/A' AS OPERATOR, '1900-01-01' AS INSTALL_DATE, 'GAS' AS COMMODITY, *,
+        {box} AS geometry_bbox FROM (SELECT ST_GeomFromText('LINESTRING (9.5 5.0009, 10.5 5.0009)') AS geometry))
+        TO '{ogim}'""")
+    return {"Oil_and_Natural_Gas_Pipelines": str(ogim)}, [str(osm)]
+
+
+def test_a_line_merged_across_a_block_edge_is_stored_once(con, tmp_path):
+    files, osm = _source_files(con, tmp_path)
+    rows = []
+    for block in ("00N_000E", "00N_010E"):
+        result = batch.write_block(con, files, osm, block, tmp_path)
+        assert result["pipelines"]["by_source"] == {"osm": 1}  # the OGIM line is cut on both sides of the edge
+        assert result["oil-gas-sites"]["rows"] == 0
+        rows += con.execute(f"SELECT ST_XMin(geometry), ST_XMax(geometry), ST_Length_Spheroid(geometry) "
+                            f"FROM read_parquet('{tmp_path / 'pipelines' / f'{block}.parquet'}')").fetchall()
+    assert [(round(a, 6), round(b, 6)) for a, b, _ in rows] == [(9.5, 10.0), (10.0, 10.5)]
+    whole = con.execute("SELECT ST_Length_Spheroid(ST_GeomFromText('LINESTRING (9.5 5, 10.5 5)'))").fetchone()[0]
+    assert sum(km for *_, km in rows) == pytest.approx(whole, rel=1e-6)

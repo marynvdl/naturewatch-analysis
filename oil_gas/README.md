@@ -23,6 +23,7 @@ python oil_gas/tiles.py permian             # data/oil_gas/tiles/oil-gas-<name>.
 python oil_gas/render.py merged permian --box pm_malaga --zoom 15      # the seed rows over imagery
 python oil_gas/render.py sample permian --zoom 8 [--year 2000]         # the archive as the map draws it
 MAPBOX_ACCESS_TOKEN=... python oil_gas/preview.py   # http://localhost:5173/preview.html
+python oil_gas/seed.py global [--upload]    # OGIM layers and block weights; upload every source
 python -m pytest oil_gas                    # in its own session
 ```
 
@@ -197,3 +198,24 @@ Renders are in `data/oil_gas/renders/`: `check-*` every source over imagery, `me
 archive. In the first Permian archive the wells covered the window at zoom 8 and hid the pipelines, so the user chose
 wells from zoom 9. The user approved the bands, the zooms, the card and the merge on 9 December 2026, after the window
 archives on the preview map, drawn in one placeholder colour.
+
+## Task 02
+
+The seeds and the sprouts run as Batch jobs from `oil_gas/batch.py`; its docstring has the commands. A seed block runs
+the rules of `oil_gas/sprout.py` on the block and 10 km around it, and keeps the parts of the lines in the block and the
+sites in it, so a line crossing a block edge is stored once, in pieces.
+
+The GEM files and OGIM's used layers, sorted by bbox, were written on the laptop (`python oil_gas/seed.py global
+--upload`, 136 s, 0.9 GB peak) to `gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/sources/`: 866,595,994 bytes,
+of which the wells are 204 MB. `sources.json` there holds the rows and bytes of each file. The block weights are in
+`data/oil_gas/block-weights.json` (249 blocks hold a GEM or OGIM feature).
+
+The task 01 window figures above were measured before the last change to the merge. The current code gives the Niger
+Delta 361,314 pipeline cells (27,181 dated) and the Permian 3,017,964 (402,982 dated), and the same sites. These are the
+figures the global run is checked against.
+
+### Jobs
+
+| Job | What | Output | Status / cancel |
+| --- | --- | --- | --- |
+| `oil-gas-2026-10-seed-pilot-202612090930` | seed pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W, spot `e2-highmem-2` | `gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/` and `gs://nature-watch-bucket/seeds/oil-gas-sites/2026-10/v1/` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |

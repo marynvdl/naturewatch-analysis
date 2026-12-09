@@ -2,6 +2,9 @@
 """Read the oil and gas datasets for the Oil and Gas recipes, and count what they hold.
 
   python oil_gas/seed.py sources     the Global Energy Monitor files as GeoParquet: data/oil_gas/sources/gem_*.parquet
+  python oil_gas/seed.py global      OGIM's used layers as GeoParquet sorted by bbox, and the block weights:
+                                     data/oil_gas/sources/ogim/<layer>.parquet, data/oil_gas/block-weights.json
+  python oil_gas/seed.py global --upload   then upload every source and sources.json to the pipelines seed's sources/
   python oil_gas/seed.py facts       counts, lengths, statuses and fields of each dataset: data/oil_gas/facts.json
   python oil_gas/seed.py windows     each dataset cut to each window: data/oil_gas/windows/<layer>-<name>.parquet
   python oil_gas/seed.py osm-counts  OpenStreetMap pipelines and tanks in each window, and their tags: data/oil_gas/osm-*.csv
@@ -86,6 +89,83 @@ def sources() -> None:
     for name, path in GEM.items():
         ogr2parquet(path, out / f"{name}.parquet")
         print(name, (out / f"{name}.parquet").stat().st_size)
+
+
+# The OGIM columns the rules read, by layer kind. Fields are read only for the untagged rule.
+OGIM_COLUMNS = {
+    "Oil_and_Natural_Gas_Pipelines": "OGIM_ID,FAC_NAME,FAC_TYPE,OGIM_STATUS,OPERATOR,INSTALL_DATE,COMMODITY",
+    "Oil_and_Natural_Gas_Wells": "OGIM_ID,FAC_NAME,OGIM_STATUS,OPERATOR,SPUD_DATE,COMP_DATE",
+    "Natural_Gas_Flaring_Detections": "OGIM_ID,FAC_NAME,OGIM_STATUS,OPERATOR," + ",".join(f"MMCF_{y}" for y in range(2012, 2026)),
+    "Oil_and_Natural_Gas_Fields": "OGIM_ID",
+}
+FACILITY_COLUMNS = "OGIM_ID,FAC_NAME,OGIM_STATUS,OPERATOR,INSTALL_DATE"
+GLOBAL = DATA / "sources"
+
+
+def global_layers() -> list[str]:
+    """The OGIM layers the two recipes read."""
+    import rules  # oil_gas/rules.py
+
+    return list(dict.fromkeys(["Oil_and_Natural_Gas_Pipelines", "Oil_and_Natural_Gas_Fields",
+                               *rules.SITE_KINDS.values()]))
+
+
+def global_sources(upload: bool) -> None:
+    """OGIM's used layers sorted by bbox, so a block's read skips most row groups; the block weights; the upload."""
+    sys.path.append(str(HERE))
+    out = GLOBAL / "ogim"
+    out.mkdir(parents=True, exist_ok=True)
+    for layer in global_layers():
+        dest = out / f"{layer}.parquet"
+        if not dest.exists():
+            started = time.perf_counter()
+            subprocess.run(["ogr2ogr", "-f", "Parquet", "-lco", "GEOMETRY_NAME=geometry", "-lco", "SORT_BY_BBOX=YES",
+                            "-lco", "ROW_GROUP_SIZE=16384", "-lco", "COMPRESSION=ZSTD", "-t_srs", "EPSG:4326",
+                            "-dim", "XY", "-select", OGIM_COLUMNS.get(layer, FACILITY_COLUMNS), str(dest), str(OGIM),
+                            layer], check=True)
+            print(layer, dest.stat().st_size, round(time.perf_counter() - started, 1), flush=True)
+    files = {f"{name}.parquet": GLOBAL / f"{name}.parquet" for name in GEM}
+    files.update({f"ogim/{layer}.parquet": out / f"{layer}.parquet" for layer in global_layers()})
+    con = roads_seed.connect()
+    record = {"files": {}}
+    for key, path in files.items():
+        rows = con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]
+        record["files"][key] = {"rows": rows, "bytes": path.stat().st_size}
+    record["bytes"] = sum(f["bytes"] for f in record["files"].values())
+    (GLOBAL / "sources.json").write_text(json.dumps(record, indent=1) + "\n")
+    weights = block_weights(con, files)
+    (DATA / "block-weights.json").write_text(json.dumps(weights, indent=1) + "\n")
+    print(json.dumps({"bytes": record["bytes"], "blocks": len(weights),
+                      "heaviest": sorted(weights.items(), key=lambda kv: -kv[1]["weight"])[:5]}, default=str))
+    if upload:
+        import rules
+
+        prefix = rules.PIPES["seed"]["path"] + "sources/"
+        for key, path in [*files.items(), ("sources.json", GLOBAL / "sources.json")]:
+            subprocess.run(["gcloud", "storage", "cp", "--no-clobber", str(path), prefix + key], check=True)
+        print(f"uploaded to {prefix}")
+
+
+def block_weights(con, files: dict[str, Path]) -> dict[str, dict]:
+    """Km of GEM and OGIM line and the sites in each 10° block, by the block of the bbox centre."""
+    def by_block(sql: str) -> dict[str, float]:
+        rows = con.execute(f"""
+            SELECT floor((ST_YMin(geometry) + ST_YMax(geometry)) / 20) * 10 AS s,
+                   floor((ST_XMin(geometry) + ST_XMax(geometry)) / 20) * 10 AS w, {sql}
+            FROM read_parquet(?) WHERE geometry IS NOT NULL GROUP BY 1, 2""", [paths]).fetchall()
+        return {blocks.name(int(min(s, 80)), int(min(w, 170))): v for s, w, v in rows}
+
+    paths = [str(files[k]) for k in ("gem_oil.parquet", "gem_gas.parquet", "ogim/Oil_and_Natural_Gas_Pipelines.parquet")]
+    km = by_block("sum(ST_Length_Spheroid(geometry)) / 1e3")
+    paths = [str(files[k]) for k in files if k.startswith("ogim/") and "Pipelines" not in k and "Fields" not in k]
+    paths.append(str(files["gem_lng.parquet"]))
+    sites = by_block("count(*)")
+    out = {}
+    for block in sorted(set(km) | set(sites)):
+        k, n = round(km.get(block, 0.0), 1), int(sites.get(block, 0))
+        # The merge's pieces dominate a block's time; a site costs about as much as 20 m of line.
+        out[block] = {"line_km": k, "sites": n, "weight": round(k + n / 50, 1)}
+    return out
 
 
 def facts() -> None:
@@ -174,13 +254,14 @@ def osm_counts(names: dict[str, dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", choices=["sources", "facts", "windows", "osm-counts"])
+    parser.add_argument("step", choices=["sources", "global", "facts", "windows", "osm-counts"])
+    parser.add_argument("--upload", action="store_true", help="with global: upload to the seed's sources/")
     parser.add_argument("--box", help="one window name; default every window")
     args = parser.parse_args()
     names = windows()
     if args.box:
         names = {args.box: names[args.box]}
-    {"sources": lambda: sources(), "facts": lambda: facts(), "windows": lambda: cut_windows(names),
+    {"sources": lambda: sources(), "global": lambda: global_sources(args.upload), "facts": lambda: facts(), "windows": lambda: cut_windows(names),
      "osm-counts": lambda: osm_counts(names)}[args.step]()
 
 

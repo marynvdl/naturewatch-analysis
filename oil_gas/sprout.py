@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""The Oil and Gas seed rows and sprouts for a window.
+"""The Oil and Gas seed rows and sprouts for a window, and the same rules for a 10° block (oil_gas/batch.py).
 
   python oil_gas/sprout.py features niger_delta   data/oil_gas/features/{pipelines,sites}-<name>.parquet
   python oil_gas/sprout.py window niger_delta     data/oil_gas/sprout/{pipelines,oil-gas-sites}-<name>.tif
 
-The rules are in the two recipes (oil_gas/rules.py).
+The rules are in the two recipes (oil_gas/rules.py). They read `src`, a map from a source's stem (gem_oil, gem_gas,
+gem_lng, osm, or an OGIM layer) to a DuckDB table expression, with the stems that hold no row left out: the window's
+files (window_sources), or the global sources and the Energy seed cut to a block and its margin (oil_gas/batch.py).
 
 Pipelines. Every GEM, OGIM and OpenStreetMap line the status and tag rules keep. Untagged OpenStreetMap lines join
 within UNTAGGED_WITHIN_M of an oil or gas feature. Built lines are then merged, rank by rank: the parts of a line
@@ -29,7 +31,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import yaml
 from osgeo import gdal
 
 HERE = Path(__file__).parent
@@ -53,6 +54,8 @@ SITE_COLUMNS = ("source", "source_id", "kind", "name", "operator", "owner", "sta
 
 
 def load_box(name: str) -> dict:
+    import yaml  # not on Batch, which runs blocks
+
     return {b["name"]: b for b in yaml.safe_load((HERE / "boxes.yaml").read_text())["boxes"]}[name]
 
 
@@ -62,12 +65,20 @@ def local_crs(bounds) -> str:
     return (f"+proj=aeqd +lat_0={(south + north) / 2} +lon_0={(west + east) / 2} +datum=WGS84 +units=m +no_defs")
 
 
-def read(stem: str, name: str) -> str | None:
-    path = WINDOWS / f"{stem}-{name}.parquet"
-    con = roads_seed.connect()
-    if not path.exists() or not con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]:
-        return None
-    return f"read_parquet('{path}')"
+STEMS = ("gem_oil", "gem_gas", "gem_lng", "osm", "Oil_and_Natural_Gas_Pipelines", "Oil_and_Natural_Gas_Fields",
+         *rules.SITE_KINDS.values())
+
+
+def present(con, sources: dict[str, str]) -> dict[str, str]:
+    """The stems whose table holds a row."""
+    return {stem: sql for stem, sql in sources.items()
+            if con.execute(f"SELECT EXISTS (SELECT 1 FROM {sql})").fetchone()[0]}
+
+
+def window_sources(con, name: str) -> dict[str, str]:
+    """The window's files, from oil_gas/seed.py windows."""
+    files = {stem: WINDOWS / f"{stem}-{name}.parquet" for stem in STEMS}
+    return present(con, {stem: f"read_parquet('{path}')" for stem, path in files.items() if path.exists()})
 
 
 def to_local(expr: str, crs: str) -> str:
@@ -93,12 +104,14 @@ def line_kind_sql(expr: str) -> str:
             f"WHEN {e} LIKE '%TRANSMISSION%' THEN 'transmission' ELSE 'other' END")
 
 
-def candidates(con, name: str, crs: str, bounds) -> None:
+CAND_COLUMNS = (*PIPE_COLUMNS, "rank", "g")
+
+
+def candidates(con, src: dict[str, str], crs: str, bounds) -> None:
     """Table `cand`: every line the status and tag rules keep, clipped to the bounds, in local metres, with its rank."""
     parts = []
     for stem in ("gem_oil", "gem_gas"):
-        src = read(stem, name)
-        if src:
+        if stem in src:
             status, proposed = rules.gem_status()
             parts.append(f"""
                 SELECT 'gem' AS source, ProjectID::VARCHAR || '/' || coalesce(SegmentName, '') AS source_id,
@@ -109,40 +122,43 @@ def candidates(con, name: str, crs: str, bounds) -> None:
                        RouteAccuracy AS route_accuracy, ProjectID::VARCHAR AS gem_id,
                        CASE WHEN RouteAccuracy IN ({rules.quoted(rules.GEM_ACCURATE)}) THEN 'gem_accurate' ELSE 'gem' END AS rank,
                        {to_local('geometry', crs)} AS g
-                FROM {src} WHERE geometry IS NOT NULL AND {status} IS NOT NULL""")
-    src = read("Oil_and_Natural_Gas_Pipelines", name)
-    if src:
+                FROM {src[stem]} WHERE geometry IS NOT NULL AND {status} IS NOT NULL""")
+    if "Oil_and_Natural_Gas_Pipelines" in src:
         status, proposed = rules.ogim_status()
         parts.append(f"""
             SELECT 'ogim', OGIM_ID::VARCHAR, {fuel_sql("COMMODITY || ' ' || FAC_TYPE")}, {line_kind_sql("FAC_TYPE || ' ' || COMMODITY")},
                    {status}, {proposed}, nullif(nullif(FAC_NAME, 'N/A'), ''), nullif(nullif(OPERATOR, 'N/A'), ''), NULL,
                    {rules.year_sql('INSTALL_DATE')}, NULL, NULL, 'ogim', {to_local('geometry', crs)}
-            FROM {src} WHERE geometry IS NOT NULL AND {status} IS NOT NULL AND {rules.ogim_line_kept()}""")
-    src = read("osm", name)
-    if src:
+            FROM {src['Oil_and_Natural_Gas_Pipelines']} WHERE geometry IS NOT NULL AND {status} IS NOT NULL
+              AND {rules.ogim_line_kept()}""")
+    if "osm" in src:
         sub = rules.osm_substance()
         parts.append(f"""
             SELECT 'osm', osm_id, {fuel_sql(sub)}, CASE lower(coalesce(source_tags['usage'], ''))
                        WHEN 'transmission' THEN 'transmission' WHEN 'gathering' THEN 'gathering' ELSE 'other' END,
                    'operating', false, name, source_tags['operator'], NULL, {rules.year_sql("source_tags['start_date']")},
                    NULL, NULL, CASE WHEN {sub} = '' THEN 'osm_untagged' ELSE 'osm' END, {to_local('geometry', crs)}
-            FROM {src} WHERE class = 'pipeline' AND ({sub} = '' OR {sub} IN ({rules.quoted(rules.OSM_OIL_GAS)}))""")
+            FROM {src['osm']} WHERE class = 'pipeline' AND ({sub} = '' OR {sub} IN ({rules.quoted(rules.OSM_OIL_GAS)}))""")
+    if not parts:
+        parts.append(f"SELECT 'gem', '', '', '', '', false, '', '', '', 0, '', '', '', {to_local('ST_Point(0, 0)', crs)} "
+                     f"WHERE false")
+    # Every part names its columns, so the union does not depend on which sources a window or block holds.
+    named = " UNION ALL ".join(f"SELECT * FROM ({part}) AS t({', '.join(CAND_COLUMNS)})" for part in parts)
     env = to_local("ST_MakeEnvelope({}, {}, {}, {})".format(*bounds), crs)
     con.execute(f"""
         CREATE OR REPLACE TABLE cand AS
         SELECT row_number() OVER () AS id, * FROM (
             SELECT * EXCLUDE (g), unnest(ST_Dump(ST_Intersection(g, {env}))).geom AS g
-            FROM ({" UNION ALL ".join(parts)}) WHERE ST_Intersects(g, {env}))""")
+            FROM ({named}) WHERE ST_Intersects(g, {env}))""")
     con.execute("DELETE FROM cand WHERE ST_GeometryType(g)::VARCHAR NOT LIKE '%LINESTRING'")
 
 
-def marks(con, name: str, crs: str) -> None:
+def marks(con, src: dict[str, str], crs: str) -> None:
     """Table `marks`: every oil and gas feature an untagged OpenStreetMap line may lie near."""
     parts = ["SELECT g FROM cand WHERE rank <> 'osm_untagged' AND NOT proposed"]
     for stem in ("Oil_and_Natural_Gas_Fields", "gem_lng", *rules.SITE_KINDS.values()):
-        src = read(stem, name)
-        if src:
-            parts.append(f"SELECT {to_local('geometry', crs)} FROM {src} WHERE geometry IS NOT NULL")
+        if stem in src:
+            parts.append(f"SELECT {to_local('geometry', crs)} FROM {src[stem]} WHERE geometry IS NOT NULL")
     con.execute("CREATE OR REPLACE TABLE marks AS " + " UNION ALL ".join(parts))
 
 
@@ -242,37 +258,62 @@ def match_gem(con) -> int:
     return con.execute(f"SELECT count(*) FROM gem_match WHERE share >= {rules.MATCH_SHARE}").fetchone()[0]
 
 
-def pipelines(con, name: str, bounds) -> dict:
-    crs = local_crs(bounds)
-    candidates(con, name, crs, bounds)
-    marks(con, name, crs)
+BBOX = "{'xmin': ST_XMin(geometry), 'ymin': ST_YMin(geometry), 'xmax': ST_XMax(geometry), 'ymax': ST_YMax(geometry)} AS bbox"
+
+
+def build_pipelines(con, src: dict[str, str], bounds, crs: str) -> dict:
+    """Tables `cand` and `kept` for the lines in the bounds, after the rules."""
+    candidates(con, src, crs, bounds)
+    marks(con, src, crs)
     record = untagged_rule(con)
     merge(con)
     record["gem_matched"] = match_gem(con)
-    dest = DATA / "features" / f"pipelines-{name}.parquet"
+    return record
+
+
+def write_pipelines(con, crs: str, dest: Path, clip=None) -> None:
+    """The kept and proposed lines as GeoParquet with a bbox column. With clip (lon/lat bounds), only their parts in
+    it: a block keeps the parts of the lines that lie in it, and its neighbours the rest."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     cols = ", ".join(PIPE_COLUMNS)
+    rows = f"""
+        SELECT {cols}, {to_lonlat('g', crs)} AS geometry FROM kept
+        UNION ALL
+        SELECT {cols}, {to_lonlat('g', crs)} FROM cand WHERE proposed"""
+    if clip is not None:
+        env = "ST_MakeEnvelope({}, {}, {}, {})".format(*clip)
+        rows = f"""
+            SELECT * EXCLUDE (part), part AS geometry FROM (
+                SELECT * EXCLUDE (geometry), unnest(ST_Dump(ST_Intersection(geometry, {env}))).geom AS part
+                FROM ({rows}) WHERE ST_Intersects(geometry, {env}))
+            WHERE ST_GeometryType(part)::VARCHAR LIKE '%LINESTRING'"""
     con.execute(f"""
-        COPY (
-            SELECT {cols}, {to_lonlat('g', crs)} AS geometry FROM kept
-            UNION ALL
-            SELECT {cols}, {to_lonlat('g', crs)} FROM cand WHERE proposed
-            ORDER BY source, source_id
-        ) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)""")
-    record["rows"] = con.execute(
+        COPY (SELECT *, {BBOX} FROM ({rows}) ORDER BY source, source_id)
+        TO '{dest}' (FORMAT parquet, COMPRESSION zstd)""")
+
+
+def pipeline_counts(con, dest: Path) -> list:
+    return con.execute(
         f"SELECT source, proposed, count(*), round(sum(ST_Length_Spheroid(geometry)) / 1e3, 1), count(since), "
         f"count(gem_id) FROM read_parquet('{dest}') GROUP BY ALL ORDER BY ALL").fetchall()
+
+
+def pipelines(con, name: str, bounds) -> dict:
+    crs = local_crs(bounds)
+    record = build_pipelines(con, window_sources(con, name), bounds, crs)
+    dest = DATA / "features" / f"pipelines-{name}.parquet"
+    write_pipelines(con, crs, dest)
+    record["rows"] = pipeline_counts(con, dest)
     record["candidate_km"] = con.execute(
         "SELECT rank, proposed, round(sum(ST_Length(g)) / 1e3, 1) FROM cand GROUP BY ALL ORDER BY ALL").fetchall()
     return record
 
 
-def sites(con, name: str, bounds) -> dict:
-    crs = local_crs(bounds)
+def build_sites(con, src: dict[str, str], crs: str) -> int:
+    """Table `site_rows`: the sites of every stem in src. Returns the OGIM LNG facilities a GEM unit replaced."""
     parts = []
     for kind, layer in rules.SITE_KINDS.items():
-        src = read(layer, name)
-        if not src:
+        if layer not in src:
             continue
         if kind == "well":
             since = f"coalesce({rules.year_sql('SPUD_DATE')}, {rules.year_sql('COMP_DATE')})"
@@ -285,8 +326,8 @@ def sites(con, name: str, bounds) -> dict:
                    nullif(nullif(FAC_NAME, 'N/A'), '') AS name, nullif(nullif(OPERATOR, 'N/A'), '') AS operator,
                    NULL::VARCHAR AS owner, nullif(OGIM_STATUS, 'N/A') AS status, false AS proposed, {since} AS since,
                    ST_PointOnSurface(geometry) AS geometry
-            FROM {src} WHERE geometry IS NOT NULL""")
-    lng = read("gem_lng", name)
+            FROM {src[layer]} WHERE geometry IS NOT NULL""")
+    lng = src.get("gem_lng")
     if lng:
         status, proposed = rules.gem_status(rules=rules.LNG)
         parts.append(f"""
@@ -294,6 +335,10 @@ def sites(con, name: str, bounds) -> dict:
                        THEN ' (' || UnitName || ')' ELSE '' END), ''), nullif(Operator, ''), nullif(Owner, ''),
                    {status}, {proposed}, {rules.year_sql('ActualStartYear')}, geometry
             FROM {lng} WHERE geometry IS NOT NULL AND {status} IS NOT NULL""")
+    if not parts:
+        parts.append("SELECT NULL::VARCHAR AS source, NULL::VARCHAR AS source_id, NULL::VARCHAR AS kind, "
+                     "NULL::VARCHAR AS name, NULL::VARCHAR AS operator, NULL::VARCHAR AS owner, NULL::VARCHAR AS status, "
+                     "false AS proposed, NULL::INTEGER AS since, ST_Point(0, 0) AS geometry WHERE false")
     con.execute("CREATE OR REPLACE TABLE site_rows AS " + " UNION ALL ".join(parts))
     replaced = 0
     if lng:
@@ -302,12 +347,26 @@ def sites(con, name: str, bounds) -> dict:
                 SELECT 1 FROM site_rows g WHERE g.source = 'gem'
                 AND ST_DWithin({to_local('s.geometry', crs)}, {to_local('g.geometry', crs)}, {rules.LNG_REPLACE_M}))
         """).fetchone()[0]
-    dest = DATA / "features" / f"sites-{name}.parquet"
-    con.execute(f"COPY (SELECT {', '.join(SITE_COLUMNS)}, geometry FROM site_rows ORDER BY kind, source_id) "
-                f"TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
-    rows = con.execute(f"SELECT kind, source, proposed, count(*), count(since), min(since) FROM read_parquet('{dest}') "
+    return replaced
+
+
+def write_sites(con, dest: Path, inside: str = "true") -> None:
+    """The sites as GeoParquet with a bbox column; `inside` is a SQL test on `geometry` (a block's half-open box)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"COPY (SELECT {', '.join(SITE_COLUMNS)}, geometry, {BBOX} FROM site_rows WHERE {inside} "
+                f"ORDER BY kind, source_id) TO '{dest}' (FORMAT parquet, COMPRESSION zstd)")
+
+
+def site_counts(con, dest: Path) -> list:
+    return con.execute(f"SELECT kind, source, proposed, count(*), count(since), min(since) FROM read_parquet('{dest}') "
                        f"GROUP BY ALL ORDER BY ALL").fetchall()
-    return {"ogim_lng_replaced": replaced, "rows": rows}
+
+
+def sites(con, name: str, bounds) -> dict:
+    replaced = build_sites(con, window_sources(con, name), local_crs(bounds))
+    dest = DATA / "features" / f"sites-{name}.parquet"
+    write_sites(con, dest)
+    return {"ogim_lng_replaced": replaced, "rows": site_counts(con, dest)}
 
 
 def command_features(name: str) -> dict:
@@ -368,41 +427,63 @@ def write_cog(bands: list[tuple[str, np.ndarray, dict]], bounds, dest: Path) -> 
     return dest.stat().st_size
 
 
+def burn_pipelines(con, pipes: str, bounds, work: Path) -> tuple[np.ndarray, np.ndarray]:
+    """`sources` and `since` for the built lines of `pipes`, a table expression."""
+    _, _, cols, rows = roads_sprout.snapped(bounds, PIXEL, ORIGIN)
+    built = f"(SELECT * FROM {pipes} WHERE NOT proposed)"
+    sources = np.zeros((rows, cols), dtype=np.uint8)
+    for source, bit in rules.PIPE_BITS.items():
+        mask = burn(con, f"SELECT geometry FROM {built} WHERE source = '{source}'", bounds, "1", work, True)
+        if mask is not None:
+            mask *= np.uint8(bit)
+            np.bitwise_or(sources, mask, out=sources)
+            del mask
+    return sources, burn_since(con, built, bounds, work, True, (rows, cols))
+
+
+def burn_sites(con, site_rows: str, bounds, work: Path) -> tuple[np.ndarray, np.ndarray]:
+    """`kind` and `since` for the built sites of `site_rows`, a table expression."""
+    _, _, cols, rows = roads_sprout.snapped(bounds, PIXEL, ORIGIN)
+    built = f"(SELECT * FROM {site_rows} WHERE NOT proposed)"
+    # The kind that wins a cell is written last: the recipe's order, reversed.
+    order = " ".join(f"WHEN '{k}' THEN {i}" for i, k in enumerate(reversed(list(rules.SITE_CODES))))
+    codes = " ".join(f"WHEN '{k}' THEN {c}" for k, c in rules.SITE_CODES.items())
+    kind = burn(con, f"SELECT kind, geometry FROM {built} ORDER BY CASE kind {order} END", bounds,
+                f"CASE kind {codes} END", work, False)
+    kind = kind if kind is not None else np.zeros((rows, cols), dtype=np.uint8)
+    return kind, burn_since(con, built, bounds, work, False, (rows, cols))
+
+
+def values(band: np.ndarray) -> dict[str, int]:
+    found, counts = np.unique(band, return_counts=True)
+    return {str(int(v)): int(c) for v, c in zip(found, counts) if v}
+
+
+def pipelines_cog(sources: np.ndarray, since: np.ndarray, bounds, dest: Path) -> int:
+    return write_cog([("sources", sources, {"bits": json.dumps(rules.PIPE_BITS)}),
+                      ("since", since, {"values": "year - 1900; 0 none dated"})], bounds, dest)
+
+
+def sites_cog(kind: np.ndarray, since: np.ndarray, bounds, dest: Path) -> int:
+    return write_cog([("kind", kind, {"values": json.dumps(rules.SITE_CODES)}),
+                      ("since", since, {"values": "year - 1900; 0 none dated"})], bounds, dest)
+
+
 def command_window(name: str) -> dict:
     started = time.perf_counter()
     bounds = load_box(name)["bounds"]
     con = roads_seed.connect()
     work = DATA / "sprout"
     work.mkdir(parents=True, exist_ok=True)
-    _, _, cols, rows = roads_sprout.snapped(bounds, PIXEL, ORIGIN)
-    pipes = f"(SELECT * FROM read_parquet('{DATA / 'features' / f'pipelines-{name}.parquet'}') WHERE NOT proposed)"
-    sources = np.zeros((rows, cols), dtype=np.uint8)
-    for source, bit in rules.PIPE_BITS.items():
-        mask = burn(con, f"SELECT geometry FROM {pipes} WHERE source = '{source}'", bounds, "1", work, True)
-        if mask is not None:
-            np.bitwise_or(sources, mask * np.uint8(bit), out=sources)
-    since = burn_since(con, pipes, bounds, work, True, (rows, cols))
     record = {"box": name}
-    dest = work / f"pipelines-{name}.tif"
+    sources, since = burn_pipelines(con, f"read_parquet('{DATA / 'features' / f'pipelines-{name}.parquet'}')", bounds, work)
     record["pipelines"] = {
-        "cog_bytes": write_cog([("sources", sources, {"bits": json.dumps(rules.PIPE_BITS)}),
-                                ("since", since, {"values": "year - 1900; 0 none dated"})], bounds, dest),
-        "cells": int((sources > 0).sum()), "dated_cells": int((since > 0).sum()),
-        "sources_values": {int(v): int(c) for v, c in zip(*np.unique(sources[sources > 0], return_counts=True))}}
-    site_rows = f"(SELECT * FROM read_parquet('{DATA / 'features' / f'sites-{name}.parquet'}') WHERE NOT proposed)"
-    # The kind that wins a cell is written last: the recipe's order, reversed.
-    order = " ".join(f"WHEN '{k}' THEN {i}" for i, k in enumerate(reversed(list(rules.SITE_CODES))))
-    codes = " ".join(f"WHEN '{k}' THEN {c}" for k, c in rules.SITE_CODES.items())
-    kind = burn(con, f"SELECT kind, geometry FROM {site_rows} ORDER BY CASE kind {order} END", bounds,
-                f"CASE kind {codes} END", work, False)
-    kind = kind if kind is not None else np.zeros((rows, cols), dtype=np.uint8)
-    since = burn_since(con, site_rows, bounds, work, False, (rows, cols))
-    dest = work / f"oil-gas-sites-{name}.tif"
+        "cog_bytes": pipelines_cog(sources, since, bounds, work / f"pipelines-{name}.tif"),
+        "cells": int((sources > 0).sum()), "dated_cells": int((since > 0).sum()), "sources_values": values(sources)}
+    kind, since = burn_sites(con, f"read_parquet('{DATA / 'features' / f'sites-{name}.parquet'}')", bounds, work)
     record["sites"] = {
-        "cog_bytes": write_cog([("kind", kind, {"values": json.dumps(rules.SITE_CODES)}),
-                                ("since", since, {"values": "year - 1900; 0 none dated"})], bounds, dest),
-        "cells": int((kind > 0).sum()), "dated_cells": int((since > 0).sum()),
-        "kind_values": {int(v): int(c) for v, c in zip(*np.unique(kind[kind > 0], return_counts=True))}}
+        "cog_bytes": sites_cog(kind, since, bounds, work / f"oil-gas-sites-{name}.tif"),
+        "cells": int((kind > 0).sum()), "dated_cells": int((since > 0).sum()), "kind_values": values(kind)}
     record.update(wall_seconds=round(time.perf_counter() - started, 1), peak_memory_bytes=roads_seed.peak_memory_bytes())
     return record
 
