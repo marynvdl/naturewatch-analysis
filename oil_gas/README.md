@@ -272,3 +272,36 @@ the sites (4.75 million). 345 blocks hold a candidate line or site, and 334 Ener
 One-off compute is about $0.55–0.75, against the task 01 estimate of $0.35–0.65 for these two steps: the sprouts take
 longer than estimated because each one with any feature costs a full block. Storage, with the 0.87 GB of sources, is
 about $0.10 a month.
+
+### Run record, 9 December 2026
+
+**Seed.** `oil-gas-2026-10-seed-202612091435` wrote 537 blocks in 9.6 minutes; four of its tasks stopped on a block
+with a GEM LNG unit and no OGIM site, whose site query took its column names from the unnamed GEM part. Every part now
+names its columns, and `oil-gas-2026-10-seed-202612091450` wrote the other 111 blocks in 2.4 minutes.
+
+| Seed | Blocks with rows | Rows | Bytes | Held |
+| --- | ---: | ---: | ---: | --- |
+| `pipelines` | 237 | 757,806 | 288,376,586 | built km: OGIM 1,485,065, OpenStreetMap 1,205,819, GEM 879,503; proposed: GEM 148,501, OGIM 5,149; 236,281 parts dated |
+| `oil-gas-sites` | 236 | 4,751,315 | 158,784,040 | wells 4,537,369, tank batteries 132,219, flares 27,364, injection 14,207, compressors 12,156, processing 10,396, stations 8,468, platforms 3,903, terminals 3,661, refineries 692, GEM LNG units 618 built and 262 proposed; 2,994,751 dated |
+
+46 task-minutes of block work, 2.9 GB peak memory; the slowest blocks are `30N_100W` (582 s), `30N_110W` (388 s) and
+`20N_100W` (357 s).
+
+**Sprouts.** `oil-gas-2026-10-sprout-202612091458`, 63 minutes, 6.9 task-hours of block work, 8.8 GB peak memory;
+no block took more than 72 s a sprout. `python oil_gas/batch.py collect` wrote the VRTs and STAC files.
+
+| Sprout | Blocks with a COG | Marked cells | Dated cells | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `pipelines` | 234 | 168,802,797 (`sources`: OGIM only 67,622,642, OpenStreetMap only 58,623,139, GEM only 42,331,023, two or more 226,993) | 69,113,666 | 968,272,188 |
+| `oil-gas-sites` | 234 | 4,263,012 (wells 4,089,022, tank batteries 102,404, flares 27,344, other kinds 44,242) | 2,715,575 | 835,530,875 |
+
+**Window check.** Cut from the VRTs, the windows match the pilot cell for cell, since the full run skipped the pilot
+blocks: Niger Delta 361,317 pipeline cells (27,168 dated) and 608 site cells; Permian 3,020,527 (402,657) and 186,349.
+The window runs give 361,313 and 610, and 3,017,927 and 186,327. The differences are explained under the pilot: what
+lies past a window's edge, and points on cell edges. The Permian window run's dated cells vary by about 0.1% from run to
+run (405,332 and 404,983 today), as DuckDB numbers the candidate rows in parallel.
+
+**Cost.** About 10–13 spot `e2-highmem-2` task-hours with start-up and the pilots: seed 1.5–3 task-hours, sprouts about
+7.6, pilots about 1.5. At about $0.05 a task-hour with its disk, about $0.50–0.65, within the approved $0.55–0.75.
+Stored: sources 0.87 GB, seeds 0.45 GB, sprouts 1.80 GB, so 3.1 GB, about $0.07 a month. The pilot's scratch objects
+(73 MB) were deleted; the job code (25 MB) stays in `gs://nature-watch-bucket/scratch/oil-gas/code/`.
