@@ -222,3 +222,4 @@ figures the global run is checked against.
 | `oil-gas-2026-10-sprout-pilot-202612091317` | sprout pilot; failed in 7 s, before any block: DuckDB had no work folder |  |  |
 | `oil-gas-2026-10-sprout-pilot-202612091322` | sprout pilot, the same four blocks, spot `e2-highmem-2` | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
 | `oil-gas-2026-10-seed-pilot-202612091331` | seed pilot rerun, the same four blocks, after the merge kept each run whole (the first pilot's lines came out in 300–600 m parts on Linux, and were deleted) | the seed paths | as above |
+| `oil-gas-2026-10-sprout-pilot-202612091345` | sprout pilot rerun, from the rerun seed (the run before it, `202612091322`, burned the fragmented seed) | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
