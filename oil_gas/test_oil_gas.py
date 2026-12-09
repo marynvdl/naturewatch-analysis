@@ -280,3 +280,16 @@ def test_a_line_merged_across_a_block_edge_is_stored_once(con, tmp_path):
     assert [(round(a, 6), round(b, 6)) for a, b, _ in rows] == [(9.5, 10.0), (10.0, 10.5)]
     whole = con.execute("SELECT ST_Length_Spheroid(ST_GeomFromText('LINESTRING (9.5 5, 10.5 5)'))").fetchone()[0]
     assert sum(km for *_, km in rows) == pytest.approx(whole, rel=1e-6)
+
+
+def test_a_cut_line_keeps_each_run_whole(con):
+    """A wavy 5 km line, cut where a line of an earlier rank runs beside its middle, is kept as two parts cut from the
+    line itself, not as the 100 m pieces of each run."""
+    wavy = ", ".join(f"{x} {37 * np.sin(x / 311):.6f}" for x in range(0, 5001, 50))
+    _cand(con, [
+        ("ogim", "ogim", False, f"LINESTRING ({wavy})", None),
+        ("osm", "osm", False, "LINESTRING (2000 0, 3000 0)", None),
+    ])
+    sprout.merge(con)
+    parts = con.execute("SELECT round(ST_Length(g)) FROM kept WHERE source = 'ogim' ORDER BY ST_XMin(g)").fetchall()
+    assert len(parts) == 2 and 1000 < parts[0][0] < 2000 and 1000 < parts[1][0] < 2000

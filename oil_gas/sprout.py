@@ -192,10 +192,10 @@ def near_sql(m: float, a: str = "u", b: str = "m") -> str:
 def segments_sql(lines: str) -> str:
     """The pieces of `lines` (id, g) at most SEGMENT_M long, with their bearing in degrees."""
     return f"""
-        SELECT id, i, s, degrees(atan2(ST_X(ST_EndPoint(s)) - ST_X(ST_StartPoint(s)),
+        SELECT id, i, n, s, degrees(atan2(ST_X(ST_EndPoint(s)) - ST_X(ST_StartPoint(s)),
                                        ST_Y(ST_EndPoint(s)) - ST_Y(ST_StartPoint(s)))) AS bearing, {box_sql('s')}
         FROM (
-            SELECT id, i, ST_LineSubstring(g, i / n, (i + 1) / n) AS s
+            SELECT id, i, n, ST_LineSubstring(g, i / n, (i + 1) / n) AS s
             FROM (SELECT id, g, n, unnest(generate_series(0, n::BIGINT - 1)) AS i
                   FROM (SELECT id, g, greatest(ceil(ST_Length(g) / {rules.SEGMENT_M}), 1)::DOUBLE AS n FROM {lines}))
         )"""
@@ -203,7 +203,9 @@ def segments_sql(lines: str) -> str:
 
 def merge(con) -> None:
     """Table `kept`: the built lines after the rank-by-rank cut, one row per part. A piece of a line is cut where a
-    piece of a kept line of an earlier rank lies within MERGE_M and runs within MAX_ANGLE_DEG of its bearing."""
+    piece of a kept line of an earlier rank lies within MERGE_M and runs within MAX_ANGLE_DEG of its bearing. Each run
+    of consecutive pieces left is one part, cut from the line itself: joining the pieces with ST_LineMerge depends on
+    their end points being equal to the last bit, which they are on macOS but not always on Linux."""
     con.execute("CREATE OR REPLACE TABLE kept AS SELECT * FROM cand WHERE false")
     con.execute("CREATE OR REPLACE TABLE kseg (s GEOMETRY, bearing DOUBLE, x0 DOUBLE, x1 DOUBLE, y0 DOUBLE, y1 DOUBLE)")
     for rank in rules.RANK:
@@ -216,12 +218,13 @@ def merge(con) -> None:
         con.execute(f"""
             INSERT INTO kept
             SELECT c.* EXCLUDE (g, part), part AS g FROM (
-                SELECT c.*, unnest(ST_Dump(CASE WHEN r.id IS NULL THEN c.g ELSE r.g END)).geom AS part
+                SELECT c.*, CASE WHEN r.id IS NULL THEN c.g ELSE ST_LineSubstring(c.g, r.a, r.b) END AS part
                 FROM {lines} c LEFT JOIN (
-                    SELECT id, ST_LineMerge(ST_Collect(list(s ORDER BY i))) AS g
-                    FROM seg WHERE (id, i) NOT IN (SELECT (id, i) FROM gone)
-                      AND id IN (SELECT id FROM gone)
-                    GROUP BY id
+                    SELECT id, min(i) / any_value(n) AS a, (max(i) + 1) / any_value(n) AS b
+                    FROM (SELECT id, i, n, i - row_number() OVER (PARTITION BY id ORDER BY i) AS run
+                          FROM seg WHERE (id, i) NOT IN (SELECT (id, i) FROM gone)
+                            AND id IN (SELECT id FROM gone))
+                    GROUP BY id, run
                 ) r USING (id)
                 WHERE c.id NOT IN (SELECT id FROM gone) OR r.id IS NOT NULL
             ) c
