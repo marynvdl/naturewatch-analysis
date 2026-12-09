@@ -225,6 +225,7 @@ figures the global run is checked against.
 | `oil-gas-2026-10-sprout-pilot-202612091345` | sprout pilot rerun, from the rerun seed (the run before it, `202612091322`, burned the fragmented seed) | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
 | `oil-gas-2026-10-seed-202612091435` | seed, 648 blocks in 20 tasks, spot `e2-highmem-2`; four tasks failed on a block with a GEM LNG unit and no OGIM site, 537 blocks written | the seed paths | as above |
 | `oil-gas-2026-10-seed-202612091450` | seed rerun after the fix: the 111 blocks without a record | the seed paths | as above |
+| `oil-gas-2026-10-sprout-202612091458` | sprouts, 648 blocks in 20 tasks, spot `e2-highmem-2` | `gs://nature-watch-bucket/sprouts/pipelines/2026-10/v1/blocks/` and `gs://nature-watch-bucket/sprouts/oil-gas-sites/2026-10/v1/blocks/` | as above |
 
 ### Pilot, 9 December 2026
 
