@@ -1,0 +1,8 @@
+numpy>=1.26
+scipy>=1.11
+pyyaml>=6
+duckdb>=2.0
+pmtiles>=3.3
+pillow>=10
+pytest>=8
+# GDAL Python bindings (osgeo) come with the system GDAL, 3.13 here. Tippecanoe 2.x and tile-join are system tools.

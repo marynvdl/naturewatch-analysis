@@ -1,0 +1,199 @@
+# Oil and gas
+
+Task 01 of the [Oil and Gas parcel](../../naturewatch-app/docs/parcels/oil-and-gas.md): the pipeline, well and
+facility sources compared in two windows, the rules chosen by the user, and a sample seed, sprouts and archive for the
+[`pipelines`](../cookbook/recipes/pipelines-2026-10-v1.yaml) and
+[`oil-gas-sites`](../cookbook/recipes/oil-gas-sites-2026-10-v1.yaml) recipes. The expected global cost is in
+[`cookbook/README.md`](../cookbook/README.md#pipelines-2026-10-v1-and-oil-gas-sites-2026-10-v1).
+
+## Run
+
+Use the analysis venv. GDAL 3.13 (Homebrew) and its Python bindings.
+
+```
+python oil_gas/seed.py sources       # GEM trackers as GeoParquet
+python oil_gas/seed.py facts         # data/oil_gas/facts.json
+python oil_gas/seed.py windows       # every source cut to each window
+python oil_gas/seed.py osm-counts    # data/oil_gas/osm-counts.csv, osm-keys.csv
+python oil_gas/compare.py window niger_delta
+python oil_gas/render.py check niger_delta --box nd_forest --zoom 15   # every source over imagery
+python oil_gas/sprout.py features permian   # seed rows: data/oil_gas/features/{pipelines,sites}-<name>.parquet
+python oil_gas/sprout.py window permian     # sprouts: data/oil_gas/sprout/{pipelines,oil-gas-sites}-<name>.tif
+python oil_gas/tiles.py permian             # data/oil_gas/tiles/oil-gas-<name>.pmtiles
+python oil_gas/render.py merged permian --box pm_malaga --zoom 15      # the seed rows over imagery
+python oil_gas/render.py sample permian --zoom 8 [--year 2000]         # the archive as the map draws it
+MAPBOX_ACCESS_TOKEN=... python oil_gas/preview.py   # http://localhost:5173/preview.html
+python -m pytest oil_gas                    # in its own session
+```
+
+Downloads, kept out of git in `data/oil_gas/`:
+
+- `gem/`: the user downloads the trackers through Global Energy Monitor's form. Two zips, unpacked to `goit/` and `ggit/`.
+- `ogim/OGIM_v3.1.gpkg` from [Zenodo 24505991](https://zenodo.org/records/24505991), md5 `478d2f29a562cff35c3a477ff36d679b`.
+  Zenodo rate-limits it (HTTP 429); the download took about 80 minutes with `curl -C -` resumes.
+- `seed-blocks/`: the Energy seed blocks under the windows, copied from
+  `gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/` (`00N_000E`, 22.5 MB; `30N_110W`, 150.7 MB).
+
+Cutting both windows takes 9.6 s and 0.44 GB peak memory. Each comparison takes about 46 s and 3.2 GB peak memory.
+
+## Sources
+
+| Source | Release | Licence | Holds |
+|---|---|---|---|
+| GEM Global Oil Infrastructure Tracker | `GEM-GOIT-Oil-NGL-Pipelines-2026-07-21.gpkg` (June 2026 release, corrected 21 July), 43 MB | CC BY 4.0 | 1,926 oil and NGL pipeline segments, 526,925 km; 370 have no route |
+| GEM Global Gas Infrastructure Tracker | `GEM-GGIT-Gas-Pipelines-2026-10.gpkg`, 41 MB; `GEM-GGIT-LNG-Terminals-2026-10.gpkg`, 1 MB | CC BY 4.0 | 4,608 gas pipeline segments, 1,298,074 km, 801 with no route; 1,273 LNG terminal units |
+| OGIM v3.1 | Zenodo, 24 November 2026, 3.79 GB GeoPackage | CC BY 4.0 | 19 layers, 7.6 million records (below) |
+| Overture `base/infrastructure` | `2026-10-21.0`, from the Energy seed | ODbL | `utility/pipeline` lines with OpenStreetMap tags; storage tanks; no wells |
+
+**GEM pipelines.** Every segment has a project and segment name, fuel, status, owner, parent, start year, length, route
+type and route accuracy. By status, oil then gas: operating 387,717 and 955,786 km; construction 14,063 and 57,353;
+proposed 24,918 and 123,657; cancelled 59,654 and 99,527; shelved 10,762 and 38,967; idle or idled 4,471 and 11,852;
+mothballed 7,340 and 6,637; retired 18,001 and 4,296. Route accuracy is "very high (within meters)", high, medium, low,
+"very low (straight line/schematic)" (gas only, 970 segments, 89,581 km) or "no route". The LNG terminals also carry
+owner, operator, capacity and the year each stage started.
+
+**OGIM v3.1 layers.** Wells 4,537,369; pipelines 1,858,109 (2,595,746 km); production 871,458 (a table of US
+production by well or lease); tank batteries 132,220; equipment and components 98,047; flaring detections 27,396;
+fields 17,742; injection and disposal 14,209; compressor stations 12,156; gathering and processing 10,396; ML well pads
+8,992; stations other 8,468; offshore platforms 3,903; petroleum terminals 3,661; licence blocks 2,833; basins 709;
+refineries 692; LNG facilities 547. Every record has a country, a source reference and date, a facility type and
+status, an operator, `OGIM_STATUS` (normalised), and quality scores. Unknown values are `N/A`, `-999` or `1900-01-01`.
+
+- **Wells cover 27 countries.** The United States holds 3,550,528 and Canada 684,975, 94% of all wells. Argentina has
+  84,480. Africa has 584: Libya 437, Nigeria 54, Sudan 42, Mozambique 32, Ethiopia 19. By `OGIM_STATUS`: abandoned
+  2,213,676, producing 1,063,441, N/A 586,271, inactive 239,178, other 182,098, proposed 85,479, injecting 80,306,
+  drilling 37,941, storage 26,261, completed 22,718.
+- **Pipelines** cover more widely. The United States has 1,002,293 km and Canada 821,477 km, mostly gathering lines from
+  government data; Africa has Algeria 22,408 km, Libya 14,518, Egypt 11,380, Nigeria 9,080, Tunisia 3,524 and South
+  Africa 3,127.
+- **Flaring detections** carry a source date of 14 September 2026.
+
+**OpenStreetMap.** Most oil and gas pipelines carry no `substance` tag. Some carry `content` or `produce` instead.
+
+| Window | Untagged | Oil, gas, NGL, LPG, hydrocarbons | Water | Other |
+|---|---|---|---|---|
+| Niger Delta | 402 lines, 2,935 km | 31, 395 km | 2, 0.4 km | |
+| Permian | 1,951 lines, 10,660 km | 56, 1,067 km | 11, 54 km | CO₂ 6, 30 km |
+
+Pipelines carry `location` on almost every line and `operator`, `diameter` and `usage` on a few. The windows also hold
+storage tanks (558 and 60,573), which OpenStreetMap draws on most Permian well pads.
+
+## Windows
+
+| Window | Bounds | Why |
+|---|---|---|
+| `niger_delta` | 5.5–7.5°E, 4–6°N | Pipelines, flow stations and flaring, with little government data |
+| `permian` | 104–102°W, 31–33°N | Delaware Basin: dense wells and gathering lines from Texas and New Mexico data |
+
+## Comparison
+
+Every source is burnt onto the sprout grid as the sprout will burn it. The share of one source's cells within a distance
+of another's cells is its agreement (`oil_gas/compare.py`). Lengths are clipped to the window.
+
+| | Niger Delta | Permian |
+|---|---|---|
+| GEM, km (operating) | 2,478 (2,033) | 13,284 (10,798) |
+| OGIM, km | 3,856 | 91,444 |
+| OpenStreetMap oil or gas, km | 252 | 327 |
+| OpenStreetMap untagged, km | 2,748 | 9,873 |
+| GEM within 100 m / 500 m of OGIM | 14% / 25% | 62% / 86% |
+| GEM within 500 m of OpenStreetMap untagged | 12% | 33% |
+| OGIM within 500 m of GEM | 15% | 40% |
+| OpenStreetMap untagged within 500 m of OGIM | 22% | 56% |
+| OpenStreetMap untagged within 500 m / 2 km / 5 km of any oil or gas feature | 50% / 88% / 99% | 93% / 100% / 100% |
+| OGIM wells | 36, all offshore | 197,922 |
+| OGIM flaring detections | 320 | 3,140 |
+| OGIM facilities | 302: 201 stations other, 61 platforms, 25 terminals | 251: 122 compressor stations, 61 stations other |
+| OGIM fields | 188 | 0 |
+| GEM LNG terminal units | 18 | 0 |
+
+"Any oil or gas feature" is a GEM or OGIM pipeline, an OpenStreetMap oil or gas line, a well, a facility, a flare or a
+field.
+
+**Against imagery** (Esri, zoom 15, the check boxes in `boxes.yaml`):
+
+- **Niger Delta.** OpenStreetMap's untagged lines follow cleared corridors through forest and farmland. GEM runs
+  parallel to them, 100–200 m off. OGIM's Nigerian lines, from a 2021 source, are straight lines across forest and
+  villages with no corridor under them. One visible corridor in `nd_farmland` is in no source.
+- **Permian, New Mexico.** OpenStreetMap maps the gathering network in fine detail along visible corridors. GEM's line
+  sits on its corridor. OGIM's New Mexico lines are few and come from a 2020 source, off the corridors. OGIM wells sit
+  on the visible pads.
+- **Permian, Texas.** OGIM's lines from the Railroad Commission (January 2025) follow roads and corridors. They are typed:
+  gas gathering 44,310 lines, crude gathering 20,749, crude transmission 5,299, other. Wells fall inside an Odessa
+  suburb; most there are plugged. OpenStreetMap draws little in Texas.
+
+**An area with little oil and gas.** In seed block `30S_020E` (Gauteng, Mpumalanga, Free State), 352 untagged
+pipelines (647 km) are not tagged with `substance`. 300 km of them lie within about 5 km of an oil or gas feature, but
+199 km of those are tagged `content=water`, and others `produce=gas` near Secunda. Read with `content` and `produce`,
+about 100 km stays untagged there.
+
+## Decisions
+
+Chosen by the user on 8 December 2026, after the comparison.
+
+- **Pipelines: the union of GEM, OGIM and OpenStreetMap, the best route winning.** Where lines overlap within 500 m,
+  the line kept is OpenStreetMap's, then GEM's with high or very high route accuracy, then OGIM's, then GEM's other
+  lines. GEM's name, owner, parent, status and start year go on the card of the line kept in its place. Each corridor
+  is marked once in the sprout.
+- **OpenStreetMap lines:** those tagged for oil or gas in `substance`, `content` or `produce`, and those with none of
+  the three within 5 km of an oil or gas feature: a GEM or OGIM pipeline, an OpenStreetMap oil or gas line, a well,
+  a facility, a flare or a field.
+- **Status:** operating, construction, idle and mothballed pipelines are drawn and go into the sprout. Proposed ones are
+  drawn dashed and stay out of the sprout. Shelved, cancelled and retired ones are left out.
+- **Wells:** all OGIM wells, abandoned included, with their status on the card.
+- **Facilities:** OGIM compressor stations, gathering and processing, refineries, LNG facilities, petroleum terminals,
+  other stations, injection and disposal, offshore platforms and tank batteries; GEM LNG terminals; OGIM flaring
+  detections. Equipment and components are left out.
+- **Fields and licence blocks** are not shown and not in the sprout. Fields are read only for the OpenStreetMap rule.
+- **Years: a year selector**, as in Mines. A pipeline's year is GEM's first start year or OGIM's install date; a well's
+  is its spud date, else its completion date; a facility's is its install date or GEM's start year. Undated features
+  show in every year. 63% of wells are dated (2.85 million), most GEM pipelines, 16% of OGIM pipelines.
+
+## Merge
+
+The user's rule, "where lines overlap within 500 m, the best route wins", was first built as a cut of every part of a
+lower-ranked line within 500 m of a higher one. In the Permian that took OGIM from 82,607 km to 44,993 km: a GEM
+transmission line's 1 km corridor wiped out the Texas gathering lines that only cross it (one 0.05° cell kept 24 of
+807 km). The merge now cuts in pieces of 100 m: a piece goes when a piece of a higher-ranked line lies within 500 m and
+runs within 20° of its bearing. Crossing lines stay. The GEM match uses the same pieces: a kept line takes a GEM
+segment's attributes when at least half its pieces run beside that segment. Approved by the user on 9 December 2026,
+after the pilot on a map.
+
+The joins use bounding-box range joins, since DuckDB 2.0 runs `ST_Intersects` in a join as a nested loop; distances are
+in an azimuthal equidistant projection centred on the window.
+
+## Sample
+
+Seed rows, after the rules and the merge (`oil_gas/sprout.py features`):
+
+| | Niger Delta | Permian |
+|---|---|---|
+| Untagged OpenStreetMap lines kept by the 5 km rule | 402 of 403 | 1,950 of 1,950 |
+| Kept km: OpenStreetMap / GEM / OGIM | 2,989 / 1,637 / 3,446 | 10,192 / 6,607 / 55,159 |
+| Proposed GEM lines | 4, 228 km | 14, 598 km |
+| Kept lines carrying GEM's attributes | 21 | 1,954 |
+| Sites | 659: 320 flares, 201 stations, 61 platforms, 36 wells, 25 terminals, 8 GEM LNG units (7 OGIM LNG facilities replaced) | 201,313: 197,922 wells, 3,140 flares, 122 compressor stations |
+| Seed GeoParquet | 0.70 MB lines, 0.02 MB sites | 17.8 MB lines, 3.6 MB sites |
+| Wall time, peak memory | 2.7 s, 0.30 GB | 17.0 s, 1.06 GB |
+
+Sprouts (`oil_gas/sprout.py window`), uint8 COGs on the stats grid:
+
+| | Niger Delta | Permian |
+|---|---|---|
+| `pipelines`: bytes, cells, dated cells | 538,739; 361,733; 27,205 | 2,707,019; 3,024,466; 404,369 |
+| `oil-gas-sites`: bytes, cells, dated cells | 144,409; 610; 312 | 766,269; 186,327; 136,006 |
+| Wall time, peak memory | 1.3 s, 0.81 GB | 2.6 s, 0.94 GB |
+
+Archive (`oil_gas/tiles.py`), zooms 2–13, layers `pipelines`, `sites` and `wells` (wells from zoom 9):
+
+| | Niger Delta | Permian |
+|---|---|---|
+| Features: pipelines / sites / wells | 615 / 623 / 36 | 42,314 / 3,391 / 197,922 |
+| Bytes | 684,360 | 21,865,640 |
+| Largest tile | 8,985 (zoom 7) | 267,225 (zoom 9) |
+| Wall time, peak memory | 1.6 s, 0.10 GB | 22.5 s, 0.35 GB |
+
+Renders are in `data/oil_gas/renders/`: `check-*` every source over imagery, `merged-*` the seed rows, `sample-*` the
+archive. In the first Permian archive the wells covered the window at zoom 8 and hid the pipelines, so the user chose
+wells from zoom 9. The user approved the bands, the zooms, the card and the merge on 9 December 2026, after the window
+archives on the preview map, drawn in one placeholder colour.

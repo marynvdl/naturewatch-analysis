@@ -1,0 +1,85 @@
+# Hand-edited catalog for oil and gas wells and facilities (task 01 of the Oil and Gas parcel in naturewatch-app).
+# OGIM wells, facilities and flares, and Global Energy Monitor LNG terminals: a sprout on the stats grid, and a layer of
+# the Oil and gas vector archive with pipelines-2026-10-v1.
+# The dataset comparison, the rules and the sample figures are in oil_gas/README.md.
+# Sources and rules chosen by the user on 8 December 2026; the merge in parallel pieces, the bands and the tiles
+# approved on 9 December 2026 after the window pilot. oil_gas/rules.py reads the rules below.
+id: oil-gas-sites-2026-10-v1
+title: Oil and gas wells and facilities, OGIM v3.1 and Global Energy Monitor 2026
+sources:
+  ogim:
+    name: Oil and Gas Infrastructure Mapping database (OGIM), Environmental Defense Fund and MethaneSAT
+    url: https://doi.org/10.5281/zenodo.24505991
+    release: v3.1
+    published: 2026-11-24
+    licence: CC-BY-4.0
+    attribution: OGIM v3.1, Environmental Defense Fund and MethaneSAT (O'Brien et al. 2026; Omara et al. 2023)
+    file: OGIM_v3.1.gpkg
+  gem_lng:
+    name: Global Energy Monitor, Global Gas Infrastructure Tracker, LNG terminals
+    url: https://globalenergymonitor.org/projects/global-gas-infrastructure-tracker/
+    release: 2026-10
+    licence: CC-BY-4.0
+    attribution: Global Energy Monitor, Global Gas Infrastructure Tracker, October 2026
+    # Downloaded through Global Energy Monitor's form by the user.
+    file: GEM-GGIT-LNG-Terminals-2026-10.gpkg
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+sites:
+  # Each kind and the OGIM layer it comes from, in the order that wins a cell where kinds meet. Equipment and
+  # components, production, basins, fields, licence blocks and ML well pads are left out (chosen by the user on
+  # 8 December 2026); fields are read only by the pipelines recipe.
+  kinds:
+    refinery: Crude_Oil_Refineries
+    lng: LNG_Facilities
+    processing: Gathering_and_Processing
+    compressor: Natural_Gas_Compressor_Stations
+    terminal: Petroleum_Terminals
+    platform: Offshore_Platforms
+    station: Stations_Other
+    injection: Injection_and_Disposal
+    tank_battery: Tank_Battery
+    flare: Natural_Gas_Flaring_Detections
+    well: Oil_and_Natural_Gas_Wells
+  # Every well, abandoned included, and every facility, with OGIM_STATUS on the card (chosen by the user on
+  # 8 December 2026). GEM LNG terminals keep the pipelines recipe's status rule: built units are in, proposed units are
+  # drawn dashed and stay out of the sprout, the rest are left out.
+  gem_lng:
+    built: {operating: operating, construction: construction, idle: idle, mothballed: mothballed}
+    proposed: {proposed: proposed}
+    # An OGIM LNG facility within replace_m of a GEM terminal unit is dropped, since GEM records its owner, status and
+    # years.
+    replace_m: 2000
+  # The year from which the map shows a site. A well's is its SPUD_DATE year, else its COMP_DATE year; a facility's
+  # its INSTALL_DATE year; a flare's the first year with flared volume (MMCF_2012 to MMCF_2025); a GEM unit's
+  # ActualStartYear. Undated sites show every year.
+  since: {first_year: 1900, last_year: 2026}
+  card: [kind, name, operator, status, since, source]
+seed:
+  id: seed-oil-gas-sites-2026-10-v1
+  path: gs://nature-watch-bucket/seeds/oil-gas-sites/2026-10/v1/
+  format: geoparquet
+  # One row per site, by 10° block: source, source_id, kind, name, operator, owner (GEM), status, proposed, since,
+  # geometry (a point).
+sprout:
+  id: oil-gas-sites-2026-10-v1
+  path: gs://nature-watch-bucket/sprouts/oil-gas-sites/2026-10/v1/
+  # A built site marks the cell it falls in.
+  burn: {points: cell}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    # The first kind in sites.kinds among the sites in the cell; 0 where none.
+    kind: {0: none, 1: refinery, 2: lng, 3: processing, 4: compressor, 5: terminal, 6: platform, 7: station,
+           8: injection, 9: tank_battery, 10: flare, 11: well}
+    # The earliest dated `since` of the sites in the cell, as year - 1900; 0 where none is dated.
+    since: {offset: 1900, none: 0}
+tiles:
+  # The sites and wells are the `sites` and `wells` layers of the Oil and gas archive; its zooms and layers are in
+  # pipelines-2026-10-v1 tiles.
+  path: gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles
+  layers: [sites, wells]

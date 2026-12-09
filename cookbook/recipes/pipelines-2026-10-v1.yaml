@@ -1,0 +1,142 @@
+# Hand-edited catalog for the oil and gas pipelines (task 01 of the Oil and Gas parcel in naturewatch-app).
+# Global Energy Monitor, OGIM and OpenStreetMap pipelines merged, the best route winning: a sprout on the stats grid,
+# and a layer of the Oil and gas vector archive with oil-gas-sites-2026-10-v1.
+# The dataset comparison, the rules and the sample figures are in oil_gas/README.md.
+# Sources and rules chosen by the user on 8 December 2026; the merge in parallel pieces, the bands and the tiles
+# approved on 9 December 2026 after the window pilot. oil_gas/rules.py reads the rules below.
+id: pipelines-2026-10-v1
+title: Oil and gas pipelines, Global Energy Monitor 2026, OGIM v3.1 and Overture release 2026-10-21.0
+sources:
+  gem_oil:
+    name: Global Energy Monitor, Global Oil Infrastructure Tracker, oil and NGL pipelines
+    url: https://globalenergymonitor.org/projects/global-oil-infrastructure-tracker/
+    release: 2026-06 (corrected 2026-07-21)
+    licence: CC-BY-4.0
+    attribution: Global Energy Monitor, Global Oil Infrastructure Tracker, June 2026
+    # Downloaded through Global Energy Monitor's form by the user.
+    file: GEM-GOIT-Oil-NGL-Pipelines-2026-07-21.gpkg
+  gem_gas:
+    name: Global Energy Monitor, Global Gas Infrastructure Tracker, gas pipelines
+    url: https://globalenergymonitor.org/projects/global-gas-infrastructure-tracker/
+    release: 2026-10
+    licence: CC-BY-4.0
+    attribution: Global Energy Monitor, Global Gas Infrastructure Tracker, October 2026
+    file: GEM-GGIT-Gas-Pipelines-2026-10.gpkg
+  ogim:
+    name: Oil and Gas Infrastructure Mapping database (OGIM), Environmental Defense Fund and MethaneSAT
+    url: https://doi.org/10.5281/zenodo.24505991
+    release: v3.1
+    published: 2026-11-24
+    licence: CC-BY-4.0
+    attribution: OGIM v3.1, Environmental Defense Fund and MethaneSAT (O'Brien et al. 2026; Omara et al. 2023)
+    file: OGIM_v3.1.gpkg
+    layer: Oil_and_Natural_Gas_Pipelines
+  overture:
+    name: Overture Maps base, infrastructure (OpenStreetMap)
+    url: https://docs.overturemaps.org/guides/base/
+    release: 2026-10-21.0
+    licence: ODbL-1.0
+    attribution: © OpenStreetMap contributors, Overture Maps Foundation
+    # Read from the Energy seed, gs://nature-watch-bucket/seeds/infrastructure/overture/2026-10-21.0/.
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+pipelines:
+  # Each source's status, as one of built (drawn, in the sprout), proposed (drawn dashed, not in the sprout) or left out.
+  status:
+    gem:
+      built: {operating: operating, construction: construction, idle: idle, idled: idle, mothballed: mothballed}
+      proposed: {proposed: proposed}
+      # shelved, cancelled, retired and anything else are left out.
+    ogim:
+      built: {OPERATIONAL: operating, "UNDER CONSTRUCTION": construction, INACTIVE: idle, OTHER: unknown, "N/A": unknown}
+      proposed: {PERMITTING: proposed}
+      # ABANDONED is left out, as GEM's retired.
+    # OpenStreetMap lines are built.
+  ogim:
+    # Lines whose FAC_TYPE or COMMODITY holds one of these words are left out: city gas mains, the oilfield's produced
+    # water, and CO2 (chosen by the user on 8 December 2026).
+    exclude_words: [DISTRIBUTION, WATER, BRINE, CARBON DIOXIDE, CO2]
+  osm:
+    theme: infrastructure
+    subtype: utility
+    classes: [pipeline]
+    # A line is oil or gas when substance, content or produce, lower-cased, is one of these.
+    tags: [substance, content, produce]
+    oil_gas: [gas, oil, ngl, lpg, lng, cng, hydrocarbons, petroleum, fuel, natural_gas, crude_oil, condensate,
+              diesel, gasoline, kerosene, naphtha, crude, methane]
+    # A line with none of the three tags joins when it lies within untagged_within_m of an oil or gas feature: a GEM or
+    # OGIM built pipeline, a tagged OpenStreetMap oil or gas line, an OGIM well, facility, flare or field polygon, or a
+    # GEM LNG terminal. A line tagged with anything else (water, sewage, slurry) never joins.
+    untagged_within_m: 5000
+  # Where lines of different sources run along each other, the line of the earlier rank is kept and the later ranks'
+  # parts beside it are cut away. A later line is cut in pieces of segment_m: a piece goes when a piece of an
+  # earlier-rank line lies within merge_m of it and runs within max_angle_deg of its direction, so a line that crosses
+  # another is kept. Proposed lines are not merged.
+  merge:
+    merge_m: 500
+    segment_m: 100
+    max_angle_deg: 20
+    rank: [osm, gem_accurate, ogim, gem]
+    gem_accurate: ["very high (within meters)", high]
+    # A kept line takes the attributes of the GEM segment that runs within merge_m of it along the largest share of
+    # its length, when that share is at least match_share.
+    match_share: 0.5
+    # A part left after the cut that is shorter than this is dropped: the ends of a line beside a kept one.
+    min_part_m: 200
+  # The year from which the map shows a line: GEM's StartYear1, OGIM's INSTALL_DATE year, OpenStreetMap's start_date
+  # year; a kept line with none takes its matched GEM segment's. Undated lines show every year.
+  since: {first_year: 1900, last_year: 2026}
+  card: [name, fuel, status, owner, parent, since, source]
+seed:
+  id: seed-pipelines-2026-10-v1
+  path: gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/
+  format: geoparquet
+  # One row per kept line or part of a line, by 10° block of its bbox centre: source, source_id, fuel, kind
+  # (transmission, gathering, other), status, proposed, name, owner, parent, since, route_accuracy, gem_id, geometry.
+sprout:
+  id: pipelines-2026-10-v1
+  path: gs://nature-watch-bucket/sprouts/pipelines/2026-10/v1/
+  # A built line marks every cell it touches.
+  burn: {lines: all_touched}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    # A bit per source of the kept lines touching the cell.
+    sources: {1: osm, 2: gem, 4: ogim}
+    # The earliest dated `since` of the lines touching the cell, as year - 1900; 0 where none is dated.
+    since: {offset: 1900, none: 0}
+tiles:
+  # One archive for the Oil and gas layer, with this recipe's pipelines and the sites and wells of
+  # oil-gas-sites-2026-10-v1. Approved by the user on 9 December 2026, after the window pilot on a map.
+  path: gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles
+  scheme: pmtiles
+  format: mvt
+  min_zoom: 2
+  max_zoom: 13
+  # From card_min_zoom every feature also carries its card. A feature with no `since` is undated: shown every year.
+  card_min_zoom: 10
+  # Each layer is its own Tippecanoe run, joined with tile-join. max_tile_bytes is each layer's share of a joined tile,
+  # so the three stay under Tippecanoe's 500 KB.
+  layers:
+    pipelines:
+      # Built and proposed lines; `proposed` is 1 on a proposed line, which the map draws dashed.
+      always: [since, fuel, kind, source, proposed]
+      card: [name, status, owner, parent]
+      simplification: 4
+      max_tile_bytes: 250000
+    sites:
+      # Facilities, flares and GEM LNG units. Every point is kept where it fits (-r1), the densest dropped first.
+      always: [kind, since, proposed]
+      card: [name, operator, owner, status, source]
+      max_tile_bytes: 50000
+    wells:
+      # OGIM wells from min_zoom only (chosen by the user on 8 December 2026): below it the map shows pipelines,
+      # facilities and flares, as 198,000 wells cover the 2° Permian window at zoom 8.
+      min_zoom: 9
+      always: [since, status]
+      card: [name, operator]
+      max_tile_bytes: 200000

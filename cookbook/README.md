@@ -217,3 +217,26 @@ How the ranges were made:
 - **Tiles.** The windows store about 0.47 KB a feature (966,825 bytes for 2,043 footprints, 346,682 for 740), and the denser low zooms of the world view drop features past the tile size limit.
 
 One-off compute is about $0.35–0.75, and storage about $0.05 a month.
+
+## pipelines-2026-10-v1 and oil-gas-sites-2026-10-v1
+
+`recipes/pipelines-2026-10-v1.yaml` and `recipes/oil-gas-sites-2026-10-v1.yaml` name the Oil and gas seed, two sprouts and one vector archive: Global Energy Monitor oil and gas pipelines and LNG terminals, OGIM v3.1, and OpenStreetMap pipelines from the Energy seed. The dataset comparison, the rules and the sample figures are in [`oil_gas/README.md`](../oil_gas/README.md).
+
+### Expected cost, written 9 December 2026 before any job
+
+Scaled from the task 01 windows. After the recipe's rules OGIM holds 862,317 lines (2,164,724 km) in 164 10° blocks and 4,537,369 wells in 127; GEM holds 6,534 pipeline segments (1,824,999 km) and 1,273 LNG units. OpenStreetMap pipelines are read from the Energy seed, 11.6 GB in 393 blocks, in the bucket's region. About 300 blocks hold something. The densest are `50N_120W` (Alberta: 348,424 km of OGIM lines) and `30N_100W` (Texas: 1,294,194 wells). The Permian window, 82,607 km of candidate lines and 197,922 wells, took 17 s and 1.06 GB for the seed rows. Storage is $0.023 per GB a month.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Sources (task 02) | upload the GEM files and OGIM's used layers as GeoParquet, from the laptop | the laptop | $0 | 1.0–1.5 GB | about $0.03 |
+| Seed (task 02) | per 10° block with its neighbours: the candidates, the untagged rule, the merge in parallel pieces, the GEM match, and the sites, as GeoParquet | spot `e2-highmem-2`, 2–4 task-hours | about $0.10–0.20 | 0.6–1.1 GB (about 250 bytes a km of line and 18 bytes a site in the windows) | about $0.02 |
+| Sprouts (task 02) | burn `pipelines` (`sources` in three passes, `since`) and `oil-gas-sites` (`kind`, `since`) per 10° block, with VRTs and STAC | spot `e2-highmem-2`, 5–9 task-hours | about $0.25–0.45 | 2–3.5 GB | about $0.05–0.08 |
+| Tiles (task 03) | three Tippecanoe runs over the seed and a tile-join for `oil-gas.pmtiles` | one spot `e2-standard-8` for about an hour, on the places Tippecanoe image | about $0.10 | 0.4–1.0 GB | about $0.01–0.02 |
+
+How the ranges were made:
+
+- **Seed.** The Alberta block has about 4.2 times the Permian window's OGIM length, so it takes 1–3 minutes and 4–6 GB; most blocks hold a few GEM and OpenStreetMap lines and take seconds. A block reads its neighbours' rows within 5 km for the untagged rule and 500 m for the merge.
+- **Sprouts.** As Mines: a block's time is mostly its 40,000 × 40,000-cell arrays, here six burns across two sprouts. Each block COG carries 3–4 MB of empty tiles; the windows add 0.7–3.5 MB per 4 square degrees.
+- **Tiles.** The Permian window stores about 90 bytes a feature across zooms (21,865,640 bytes for 243,627 features). The world has about 5.7 million features: 4.5 million wells, about 1 million kept lines, 170,000 sites. Low zooms drop features past each layer's tile size share.
+
+One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
