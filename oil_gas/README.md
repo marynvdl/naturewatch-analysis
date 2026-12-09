@@ -223,3 +223,49 @@ figures the global run is checked against.
 | `oil-gas-2026-10-sprout-pilot-202612091322` | sprout pilot, the same four blocks, spot `e2-highmem-2` | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
 | `oil-gas-2026-10-seed-pilot-202612091331` | seed pilot rerun, the same four blocks, after the merge kept each run whole (the first pilot's lines came out in 300–600 m parts on Linux, and were deleted) | the seed paths | as above |
 | `oil-gas-2026-10-sprout-pilot-202612091345` | sprout pilot rerun, from the rerun seed (the run before it, `202612091322`, burned the fragmented seed) | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
+
+### Pilot, 9 December 2026
+
+From the rerun jobs `oil-gas-2026-10-seed-pilot-202612091331` (10.6 min with start-up) and
+`oil-gas-2026-10-sprout-pilot-202612091345` (2.1 min with start-up).
+
+| Block | Line parts, km built | Sites | Seed bytes, lines + sites | Seed time, peak | `pipelines` cells (dated), COG bytes | `oil-gas-sites` cells (dated), COG bytes | Sprout time, peak |
+| --- | --- | ---: | --- | --- | --- | --- | --- |
+| 00N_000E | 954; 18,232 | 1,269 | 245,797 + 70,314 | 3.9 s, 0.40 GB | 807,351 (154,473), 4,352,554 | 1,168 (517), 3,519,883 | 103 s, 8.47 GB |
+| 30N_110W | 134,380; 253,983 | 658,858 | 35,007,776 + 21,792,559 | 388 s, 2.42 GB | 11,095,597 (1,957,342), 13,179,796 | 616,044 (446,962), 5,496,938 | 117 s, 8.77 GB |
+| 50N_120W | 192,966; 315,991 | 579,814 | 28,542,937 + 21,730,514 | 183 s, 2.50 GB | 15,663,764 (13,566,644), 16,595,432 | 470,093 (461,801), 5,138,748 | 114 s, 8.66 GB |
+| 30N_100W | 103,722; 334,386 | 1,298,171 | 29,066,768 + 40,870,102 | 582 s, 2.89 GB | 14,786,657 (3,713,765), 17,390,875 | 1,201,857 (556,725), 6,885,808 | 117 s, 8.66 GB |
+
+A sprout takes 50–60 s a block however few its features: most of it is the 40,000 × 40,000 arrays and the COG.
+
+**The first pilot.** Its seed stored cut lines as 300–600 m parts: on Linux, ST_LineMerge left many of a run's 100 m
+pieces apart, and parts under `min_part_m` were dropped (the Niger Delta block kept 4,465 km of GEM line, not 4,907).
+The merge now cuts each run of kept pieces from the line itself. Those seed blocks and the pilot sprouts were deleted
+and both pilots run again.
+
+**Window check.** The pilot seed burned over each window on the window's grid:
+
+| | Niger Delta, window run | Niger Delta, pilot | Permian, window run | Permian, pilot |
+| --- | ---: | ---: | ---: | ---: |
+| Km built: GEM / OGIM / OpenStreetMap | 1,636 / 3,445 / 2,988 | 1,636 / 3,445 / 2,988 | 6,601 / 55,137 / 10,187 | 6,587 / 55,180 / 10,221 |
+| `pipelines` cells (dated) | 361,313 (27,181) | 361,316 (27,168) | 3,017,927 (405,332) | 3,020,532 (402,660) |
+| `oil-gas-sites` cells (dated) | 610 (312) | 610 (312) | 186,327 (136,006) | 186,327 (136,006) |
+
+The block sees what lies past the window's edge: in the Permian, 34 km more untagged OpenStreetMap line is within 5 km
+of a feature, and lines that run out of the window are merged with what lies beyond. Cut from the pilot's block COGs,
+the windows have the same totals (Niger Delta 361,317 pipeline cells, Permian 3,020,527), but cells differ one by one,
+in equal numbers each way (Permian sites: 6,145 only in the window run, 6,167 only in the block). 15,610 of the
+Permian window's 201,313 sites lie exactly on a cell edge, as their sources round to four decimals, and line vertices
+do too: which cell such a point falls in depends on the grid's origin. The global grid is the one that counts.
+
+**Revised estimate.** The four pilot blocks hold 33% of the GEM and OGIM candidate line (4.42 million km) and 53% of
+the sites (4.75 million). 345 blocks hold a candidate line or site, and 334 Energy seed blocks hold utility rows.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Seed | 648 blocks in 20 tasks | spot `e2-highmem-2`, 2–4 task-hours: the pilot's 1,157 s, 0.5–1.2 ms a km of other line, 5 s a block to fetch its Energy seed, and Europe's OpenStreetMap gas networks | about $0.10–0.20 | 0.4–0.7 GB | about $0.01–0.02 |
+| Sprouts | about 345 blocks with lines and 250 with sites, at 50–60 s a sprout | spot `e2-highmem-2`, 9–11 task-hours at 9 GB peak | about $0.45–0.55 | 2.7–3.3 GB (3.5–17 MB a COG) | about $0.06–0.08 |
+
+One-off compute is about $0.55–0.75, against the task 01 estimate of $0.35–0.65 for these two steps: the sprouts take
+longer than estimated because each one with any feature costs a full block. Storage, with the 0.87 GB of sources, is
+about $0.10 a month.
