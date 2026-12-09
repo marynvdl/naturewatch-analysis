@@ -36,6 +36,8 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "dams-2026-10-v2.yaml",
         "dams-2026-10-v3.yaml",
         "mines-2026-10-v1.yaml",
+        "oil-gas-sites-2026-10-v1.yaml",
+        "pipelines-2026-10-v1.yaml",
         "places-ecoregions.yaml",
         "places-protected-areas.yaml",
         "places-recognitions.yaml",

@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oil and gas tiles preview</title>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.34.1/mapbox-gl.js"></script>
+<script src="/config.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; }
+  #bar { position: absolute; z-index: 2; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+         background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; }
+  #map { position: absolute; inset: 0; }
+  #legend { position: absolute; z-index: 2; left: 8px; bottom: 24px; background: #fffe; padding: 6px 8px; border-radius: 6px; box-shadow: 0 1px 4px #0003; line-height: 1.5; max-width: 280px; }
+  #note { font-size: 12px; color: #444; margin-top: 4px; }
+  .sw { display: inline-block; width: 12px; height: 12px; vertical-align: middle; margin-right: 6px; border: 1px solid #0004; }
+  .mapboxgl-popup-content table { border-collapse: collapse; } .mapboxgl-popup-content td { padding: 1px 6px 1px 0; vertical-align: top; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <select id="archive"></select>
+  <select id="basemap">
+    <option value="satellite">Satellite (app)</option>
+    <option value="standard">Standard monochrome (app)</option>
+  </select>
+  <label>Year <select id="year"><option value="">all</option></select></label>
+  <span id="windows"></span>
+  <span id="zoom"></span>
+</div>
+<div id="map"></div>
+<div id="legend"></div>
+<script>
+const C = window.OILGAS;
+const STYLES = {
+  standard: { style: 'mapbox://styles/mapbox/standard', config: { basemap: { theme: 'monochrome', lightPreset: 'day' } } },
+  satellite: { style: 'mapbox://styles/nature-watch/clhasd44b012301pg7dilg74p' },
+};
+// Placeholder colours. The map colours are chosen in the app (Oil and Gas task 04).
+// One placeholder colour for every feature. The map colours are chosen in the app (Oil and Gas task 04).
+const ONE = '#ff9800';
+
+const sel = document.getElementById('archive');
+for (const a of C.archives) { const o = document.createElement('option'); o.value = a; o.textContent = a.split('/').pop(); sel.appendChild(o); }
+const yearSel = document.getElementById('year');
+for (const y of C.years) { const o = document.createElement('option'); o.value = y; o.textContent = y; yearSel.appendChild(o); }
+const basemapSel = document.getElementById('basemap');
+
+mapboxgl.accessToken = C.token;
+const first = Object.values(C.windows)[0];
+const map = new mapboxgl.Map({ container: 'map', ...STYLES[basemapSel.value], projection: 'globe',
+  center: [(first[0] + first[2]) / 2, (first[1] + first[3]) / 2], zoom: 8, hash: true });
+map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+map.addControl(new mapboxgl.ScaleControl(), 'bottom-right');
+for (const [name, b] of [...Object.entries(C.windows), ...Object.entries(C.checks)]) {
+  const btn = document.createElement('button');
+  btn.textContent = name;
+  btn.onclick = () => map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });
+  document.getElementById('windows').appendChild(btn);
+}
+
+// An undated feature is shown in every year.
+function yearFilter() {
+  return yearSel.value ? ['any', ['!', ['has', 'since']], ['<=', ['get', 'since'], Number(yearSel.value)]] : true;
+}
+const IDS = [];
+function add(id, layer, spec) { map.addLayer({ id, source: 'og', 'source-layer': layer, ...spec }); IDS.push(id); }
+function draw() {
+  while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
+  if (map.getSource('og')) map.removeSource('og');
+  map.addSource('og', { type: 'vector', url: location.origin + sel.value });
+  add('pipe-built', 'pipelines', { type: 'line', filter: ['all', ['!', ['has', 'proposed']], yearFilter()],
+    paint: { 'line-color': ONE, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.6, 9, 1.4, 13, 2.5] } });
+  add('pipe-proposed', 'pipelines', { type: 'line', filter: ['all', ['has', 'proposed'], yearFilter()],
+    paint: { 'line-color': ONE, 'line-width': 1.5, 'line-dasharray': [2, 2] } });
+  add('wells', 'wells', { type: 'circle', filter: yearFilter(),
+    paint: { 'circle-color': ONE, 'circle-opacity': 0.8,
+             'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 1, 13, 3.5] } });
+  add('sites', 'sites', { type: 'circle', filter: yearFilter(),
+    paint: { 'circle-color': ONE, 'circle-stroke-width': ['case', ['has', 'proposed'], 1.5, 0],
+             'circle-stroke-color': '#fff', 'circle-opacity': ['case', ['has', 'proposed'], 0.4, 0.9],
+             'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 1.5, 9, 3, 13, 6] } });
+  const sw = (c, t) => `<span class="sw" style="background:${c}"></span>${t}`;
+  document.getElementById('legend').innerHTML = sw(ONE, 'pipelines, facilities, flares and wells') +
+    `<div id="note">Placeholder colours. Dashed: proposed. Wells from zoom ${C.well_min_zoom}. Card from zoom ${C.card_min_zoom}: click a feature. ` +
+    `A year shows the features dated that year or earlier, and every undated one.</div>`;
+}
+map.on('click', e => {
+  const f = map.queryRenderedFeatures(e.point, { layers: IDS })[0];
+  if (!f) return;
+  const rows = [['layer', f.sourceLayer], ...Object.entries(f.properties)].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  new mapboxgl.Popup().setLngLat(e.lngLat).setHTML(`<table>${rows}</table>`).addTo(map);
+});
+map.on('style.load', draw);
+sel.onchange = draw;
+yearSel.onchange = draw;
+basemapSel.onchange = () => { const s = STYLES[basemapSel.value]; map.setStyle(s.style, s.config ? { config: s.config } : undefined); };
+const zoomEl = document.getElementById('zoom');
+const showZoom = () => { zoomEl.textContent = `zoom ${map.getZoom().toFixed(1)}`; };
+map.on('zoom', showZoom); map.on('load', showZoom);
+</script>
+</body>
+</html>

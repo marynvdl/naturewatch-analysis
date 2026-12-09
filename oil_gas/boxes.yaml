@@ -1,0 +1,11 @@
+# Boxes for the Oil and Gas recipes (task 01 of the Oil and Gas parcel in naturewatch-app).
+# window: the 2° sample windows for the seed, sprout and tile sample. west, south, east, north.
+# check: small boxes inside the windows for the imagery check.
+# utm: the EPSG code the comparison measures distances in.
+boxes:
+  - {name: niger_delta, kind: window, bounds: [5.5, 4.0, 7.5, 6.0], utm: 32632, label: "Niger Delta: Warri, Port Harcourt and Bonny, with pipelines, flow stations and flaring"}
+  - {name: permian, kind: window, bounds: [-104.0, 31.0, -102.0, 33.0], utm: 32613, label: "Permian Basin, Delaware sub-basin: dense wells and gathering lines in Texas and New Mexico"}
+  - {name: nd_forest, kind: check, window: niger_delta, bounds: [6.75, 4.96, 6.78, 4.99], label: "All three sources cross; OpenStreetMap on a cleared corridor, GEM 100–200 m off, OGIM straight"}
+  - {name: nd_farmland, kind: check, window: niger_delta, bounds: [6.80, 4.94, 6.83, 4.97], label: "OGIM's double line through a village with no corridor; a corridor no source draws"}
+  - {name: pm_malaga, kind: check, window: permian, bounds: [-103.62, 32.20, -103.59, 32.23], label: "New Mexico: OpenStreetMap gathering lines, GEM on its corridor, wells on pads"}
+  - {name: pm_odessa, kind: check, window: permian, bounds: [-102.55, 31.85, -102.52, 31.88], label: "Texas: OGIM Railroad Commission lines, plugged wells in a suburb"}
