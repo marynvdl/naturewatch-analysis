@@ -69,7 +69,8 @@ function add(id, layer, spec) { map.addLayer({ id, source: 'og', 'source-layer':
 function draw() {
   while (IDS.length) { const id = IDS.pop(); if (map.getLayer(id)) map.removeLayer(id); }
   if (map.getSource('og')) map.removeSource('og');
-  map.addSource('og', { type: 'vector', url: location.origin + sel.value });
+  const url = sel.value.startsWith('http') ? sel.value : location.origin + sel.value;
+  map.addSource('og', { type: 'vector', url });
   add('pipe-built', 'pipelines', { type: 'line', filter: ['all', ['!', ['has', 'proposed']], yearFilter()],
     paint: { 'line-color': ONE, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.6, 9, 1.4, 13, 2.5] } });
   add('pipe-proposed', 'pipelines', { type: 'line', filter: ['all', ['has', 'proposed'], yearFilter()],
