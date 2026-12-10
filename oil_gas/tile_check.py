@@ -3,6 +3,8 @@
 
   python oil_gas/tile_check.py data/oil_gas/tiles-pilot/oil-gas-<blocks>.pmtiles permian
       data/oil_gas/check/<archive>-<window>.json
+  python oil_gas/tile_check.py https://storage.googleapis.com/nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles permian
+      the published archive, read over HTTP with Range requests
 
 The archive's zoom 13 features in the window are burned with the sprout's own rules (oil_gas/sprout.py burn_pipelines
 and burn_sites) on the sprout grid, and compared cell by cell with a cut of the sprout VRTs: marked cells, `sources`
@@ -53,12 +55,12 @@ def window_bounds(name: str) -> tuple[float, float, float, float]:
     return tuple(sprout.load_box(name)["bounds"])
 
 
-def top_zoom_features(archive: Path, bounds, work: Path) -> dict[str, Path]:
+def top_zoom_features(archive: str, bounds, work: Path) -> dict[str, Path]:
     found = {}
     for layer in tiles.LAYERS:
         dest = work / f"{layer}.fgb"
         dest.unlink(missing_ok=True)
-        src = gdal.OpenEx(str(archive), gdal.OF_VECTOR, open_options=[f"ZOOM_LEVEL={tiles.MAX_ZOOM}"])
+        src = gdal.OpenEx(archive, gdal.OF_VECTOR, open_options=[f"ZOOM_LEVEL={tiles.MAX_ZOOM}"])
         gdal.VectorTranslate(str(dest), src, options=gdal.VectorTranslateOptions(
             format="FlatGeobuf", layers=[layer], spatFilter=list(bounds), spatSRS="EPSG:4326",
             dstSRS="EPSG:4326", layerName=layer, geometryType="GEOMETRY"))
@@ -164,7 +166,7 @@ def tile_kinds(con, found: dict[str, Path], bounds) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def check(archive: Path, window: str) -> dict:
+def check(archive: str, window: str) -> dict:
     started = time.perf_counter()
     bounds = window_bounds(window)
     work = DATA / "check" / "work"
@@ -176,20 +178,24 @@ def check(archive: Path, window: str) -> dict:
     pipes = compare(*sprout_cut("pipelines", bounds), sources, since)
     kind, k_since = sprout.burn_sites(con, "sites", bounds, work)
     sites = compare(*sprout_cut("oil-gas-sites", bounds), kind, k_since)
-    record = {"archive": archive.name, "window": window, "bounds": bounds, "pipelines": pipes, "sites": sites,
+    name = Path(archive.split("/")[-1]).stem
+    record = {"archive": archive, "window": window, "bounds": bounds, "pipelines": pipes, "sites": sites,
               "kinds": {"seed": seed_kinds(con, bounds), "tiles": tile_kinds(con, found, bounds)},
               "wall_seconds": round(time.perf_counter() - started, 1)}
-    out = DATA / "check" / f"{archive.stem}-{window}.json"
+    out = DATA / "check" / f"{name}-{window}.json"
     out.write_text(json.dumps(record, indent=1))
     return record
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("archive", help="a local path, or an https URL")
     parser.add_argument("window")
     args = parser.parse_args()
-    print(json.dumps(check(args.archive, args.window), indent=1))
+    archive = args.archive
+    if archive.startswith("https://"):
+        archive = "/vsicurl/" + archive
+    print(json.dumps(check(archive, args.window), indent=1))
 
 
 if __name__ == "__main__":
