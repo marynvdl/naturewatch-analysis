@@ -326,6 +326,7 @@ seed rows in the window. It copies the blocks it needs with `gcloud storage cp` 
 | Job | What | Output | Status / cancel |
 | --- | --- | --- | --- |
 | `oil-gas-2026-10-tiles-pilot-202612100717` | tiles pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W | `gs://nature-watch-bucket/scratch/oil-gas/tiles/pilot/oil-gas-00N_000E-30N_110W-50N_120W-30N_100W.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+| `oil-gas-2026-10-tiles-202612100813` | full tiles, 258 blocks, submitted 10 December 2026 | `gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles`, config `data/oil_gas/batch/oil-gas-2026-10-tiles-202612100813.json` | as above |
 
 ### Pilot, 10 December 2026
 
