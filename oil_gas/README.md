@@ -328,6 +328,41 @@ seed rows in the window. It copies the blocks it needs with `gcloud storage cp` 
 | `oil-gas-2026-10-tiles-pilot-202612100717` | tiles pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W | `gs://nature-watch-bucket/scratch/oil-gas/tiles/pilot/oil-gas-00N_000E-30N_110W-50N_120W-30N_100W.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
 | `oil-gas-2026-10-tiles-202612100813` | full tiles, 258 blocks, submitted 10 December 2026 | `gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles`, config `data/oil_gas/batch/oil-gas-2026-10-tiles-202612100813.json` | as above |
 
+### Run, 10 December 2026
+
+Batch job `oil-gas-2026-10-tiles-202612100813`, one spot `e2-standard-8` task, 08:15–08:33 UTC: 258 seed blocks (237
+with lines, 236 with sites), 757,806 pipeline parts, 213,946 sites and 4,537,369 wells.
+`gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles`, 836,097,146 bytes, zooms 2–13 with nothing past 13.
+Fetch 66 s; features 145 s; Tippecanoe 510 s (pipelines 264, wells 217, sites 28); tile-join 197 s; 956 s of task work
+(16 minutes run), peak 1.31 GB.
+
+| Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tiles | 13 | 34 | 94 | 257 | 734 | 2,029 | 5,668 | 17,781 | 48,345 | 128,024 | 329,330 | 817,409 |
+| Bytes | 607,845 | 979,476 | 1,193,144 | 2,171,225 | 3,411,478 | 5,869,522 | 11,322,625 | 35,576,986 | 95,673,827 | 136,266,136 | 205,480,460 | 335,609,362 |
+| Largest tile (bytes) | 240,132 | 228,077 | 231,810 | 281,457 | 266,624 | 259,115 | 204,874 | 262,141 | 178,795 | 164,685 | 149,674 | 114,668 |
+| Largest `pipelines` | 198,356 | 207,971 | 203,816 | 239,914 | 225,380 | 209,466 | 189,139 | 136,554 | 109,738 | 69,290 | 35,269 | 18,198 |
+| Largest `sites` | 41,264 | 40,978 | 41,044 | 40,881 | 40,802 | 49,035 | 42,612 | 14,060 | 24,869 | 9,836 | 4,784 | 2,468 |
+| Largest `wells` | | | | | | | | 171,021 | 174,860 | 163,690 | 149,433 | 114,152 |
+
+The largest tile, 281 KB at zoom 5, is under Mapbox's 500 KB limit.
+
+**Drops.** `pipelines` and `sites` lose features at zooms 2–7 only, the shortest lines and the densest sites first (at
+zoom 7, 412,274 line and 99,478 site features dropped across tiles), none from zoom 8. `wells` lose the densest at zooms
+9–11 (1,229,533, 1,252,633 and 544,006), none at 12 and 13. Zoom 13 is whole.
+
+**Check.** A Range request answers 206 with the immutable cache header, and a GET with `Origin: http://localhost:5173`
+returns `Access-Control-Allow-Origin`. The metadata names the three sources' attribution and the `pipelines`, `sites`
+and `wells` layers. `tile_check.py`, reading the published archive over HTTP, gives the Niger Delta and the Permian
+exactly the pilot's figures below. The user looked at the published archive in `oil_gas/preview.py --remote` over the
+Niger Delta, the Permian, Alberta and the North Sea. The tiles scratch is deleted; the job code stays in
+`gs://nature-watch-bucket/scratch/oil-gas/code/`.
+
+**Cost.** About 0.3 hours of spot `e2-standard-8` at about $0.08 an hour with its disk: about $0.02–0.03, within the
+revised $0.02–0.04 and under the task 01 estimate of about $0.10. The pilot cost under $0.01. Storage: 0.84 GB, about
+$0.02 a month, just over the revised 0.55–0.8 GB: lines outside the pilot blocks are longer, and the wells keep more
+features at zoom 11.
+
 ### Pilot, 10 December 2026
 
 The four task 02 pilot blocks: 432,022 pipeline parts, 132,097 sites and 2,406,015 wells, 57%, 62% and 53% of the
