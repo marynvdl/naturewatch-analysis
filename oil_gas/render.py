@@ -5,6 +5,7 @@
   python oil_gas/render.py check niger_delta --bbox W S E N --zoom 14  one check box (or --box <name> from boxes.yaml)
   python oil_gas/render.py merged permian --box pm_malaga --zoom 15    the seed rows after the merge
   python oil_gas/render.py sample permian --zoom 8 [--year 2000]         the tile sample, as the map draws it
+  python oil_gas/render.py sample permian --zoom 13 --box pm_malaga --archive data/oil_gas/tiles-pilot/<file>.pmtiles
 
 Writes data/oil_gas/renders/check-<name>-z<zoom>.png. Pipelines are coloured by source: Global Energy Monitor oil red and
 gas orange, OGIM blue, OpenStreetMap tagged for oil or gas green and untagged pale green. OGIM wells are white dots,
@@ -125,12 +126,13 @@ SAMPLE = {"pipeline": (70, 40, 15), "proposed": (150, 110, 70), "site": (170, 95
           "well": (245, 215, 165)}
 
 
-def sample(name: str, bbox, zoom: int, year: int | None) -> Image.Image:
-    """The window archive at one zoom over imagery, as the map would draw it in `year` (every feature when None)."""
+def sample(name: str, bbox, zoom: int, year: int | None, archive: Path | None = None) -> Image.Image:
+    """An archive at one zoom over imagery, as the map would draw it in `year` (every feature when None). The window's
+    own archive unless another is given, such as the Batch pilot's."""
     import json
     import subprocess
 
-    archive = DATA / "tiles" / f"oil-gas-{name}.pmtiles"
+    archive = archive or DATA / "tiles" / f"oil-gas-{name}.pmtiles"
     west, south, east, north = bbox
     base = roads_render.imagery(bbox, zoom).convert("RGBA")
     x0, y0 = roads_render.world_px(west, north, zoom, 256)
@@ -174,6 +176,7 @@ def main() -> None:
     parser.add_argument("--zoom", type=int, default=9)
     parser.add_argument("--bbox", type=float, nargs=4)
     parser.add_argument("--box", help="a check box in boxes.yaml")
+    parser.add_argument("--archive", type=Path, help="with sample: the archive to draw, instead of the window's")
     args = parser.parse_args()
     boxes = {b["name"]: b for b in yaml.safe_load((HERE / "boxes.yaml").read_text())["boxes"]}
     bbox = args.bbox or boxes[args.box or args.window]["bounds"]
@@ -181,8 +184,9 @@ def main() -> None:
     out = DATA / "renders" / f"{args.mode}-{args.window}-{label}-z{args.zoom}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.mode == "sample":
-        out = out.with_name(out.stem + (f"-{args.year}" if args.year else "") + ".png")
-        sample(args.window, bbox, args.zoom, args.year).convert("RGB").save(out)
+        tag = f"-{args.archive.stem}" if args.archive else ""
+        out = out.with_name(out.stem + tag + (f"-{args.year}" if args.year else "") + ".png")
+        sample(args.window, bbox, args.zoom, args.year, args.archive).convert("RGB").save(out)
     else:
         check(args.window, bbox, args.zoom, args.mode == "merged").convert("RGB").save(out)
     print(out)

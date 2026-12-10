@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The global Oil and gas seeds and the `pipelines` and `oil-gas-sites` sprouts as Batch jobs in europe-west1.
+"""The global Oil and gas seeds, the `pipelines` and `oil-gas-sites` sprouts and the tiles as Batch jobs in europe-west1.
 
 The 648 blocks of 10° are split into at most 20 runs of similar weight, one Batch task each, as roads, water and mines.
 Each block writes its outputs, then its JSON records, so a rerun skips finished blocks. The GEM files and OGIM's used
@@ -10,6 +10,8 @@ layers are written on the laptop (python oil_gas/seed.py global --upload) and ev
   python oil_gas/batch.py submit seed --approved                     every block
   python oil_gas/batch.py submit sprout [--pilot ...] --approved     every block, after every seed block has a record
   python oil_gas/batch.py collect                                    the VRTs and STAC files, after every sprout block
+  python oil_gas/batch.py submit tiles --pilot 00N_000E,30N_110W [--approved]   those blocks' archive, to scratch
+  python oil_gas/batch.py submit tiles --approved                    oil-gas.pmtiles from every seed block
   python oil_gas/batch.py records seed|sprout [--pilot]              totals from the records written so far
 
 A seed block runs the recipes' rules (oil_gas/sprout.py) on the sources and the Energy seed's pipelines in the block
@@ -18,6 +20,11 @@ on. It keeps the parts of the lines that lie in the block, so a line crossing a 
 and the sites in the block. Each sprout block burns the seed rows of itself and its eight neighbours that reach it.
 A seed pilot writes to the seed paths, as the full run would. A sprout pilot writes to the scratch prefix, because its
 neighbours' seed blocks may not exist yet. The helpers are roads/batch.py's.
+
+The tiles job is one task on the Tippecanoe image. A seed block holds only what lies in it, so the job reads each seed
+block once, writes each layer's features block by block, and runs oil_gas/tiles.py build_archive: one Tippecanoe run a
+layer and a tile-join. roads/batch.py publish_vector checks the zooms and uploads; a full run never overwrites the
+archive, nor publishes one Tippecanoe extended past the top zoom.
 """
 from __future__ import annotations
 
@@ -63,11 +70,13 @@ CODE_FILES = (
     "roads/batch.py", "roads/blocks.py", "roads/seed.py", "roads/sprout.py", "sprout/cropland.py",
 )
 RECIPE_COPIES = [f"cookbook/recipes/{r['id']}.json" for r in RECIPES.values()]
+TILE_CODE_FILES = tuple(dict.fromkeys((*CODE_FILES, "oil_gas/tiles.py", *rb.TILE_CODE_FILES)))
 SHAPES = {
     # The merge holds a block's 100 m pieces of line: Alberta has about 645,000 km of candidates with its margin.
     "seed": {**rb.SHAPES["sprout"], "duckdb_memory": "10GB", "disk_gb": 50},
     # Three 40,000 × 40,000 byte arrays at a time and the COG copy: about 8 GB, plus DuckDB.
     "sprout": {**rb.SHAPES["sprout"]},
+    "tiles": {**rb.SHAPES["vector"]},
 }
 MARGIN_M = 10_000  # three times the furthest a cut reaches (merge_m by rank) and twice untagged_within_m
 SPROUT_PADDING = 0.001  # a neighbour's row is read when its bbox comes this close to the block
@@ -316,6 +325,82 @@ def run_sprout(plan: dict, work: Path, pilot: bool) -> None:
                                                                          "seconds", "peak_memory_bytes")}}), flush=True)
 
 
+# ---- tiles ---------------------------------------------------------------------------
+
+
+def tiles_module():
+    """oil_gas/tiles.py, which needs tiles/pyramid.py: only the tiles job ships it."""
+    return sys.modules.get("oil_gas_tiles") or _load("oil_gas_tiles", HERE / "tiles.py")
+
+
+def tiles_scratch() -> str:
+    return gcs.gs_join(scratch(), "tiles/")
+
+
+def tiles_plan(pilot: str | None, pipes: dict[str, dict] | None = None, sites: dict[str, dict] | None = None) -> dict:
+    """Every block with a row in either seed, or the pilot's blocks. A block needs no neighbours."""
+    if pilot:
+        names = pilot.split(",")
+        for name in names:
+            blocks.corner(name)
+        return {"kind": "tiles", "blocks": names, "pilot": True}
+    pipes = seed_records("pipelines") if pipes is None else pipes
+    sites = seed_records("oil-gas-sites") if sites is None else sites
+    missing = [b for b in blocks.all_blocks() if b not in pipes or b not in sites]
+    if missing:
+        raise SystemExit(f"{len(missing)} seed blocks have no record, for example {missing[0]}")
+    names = [b for b in blocks.all_blocks() if pipes[b].get("rows") or sites[b].get("rows")]
+    return {"kind": "tiles", "blocks": names, "pilot": False}
+
+
+def tiles_dest(plan: dict) -> str:
+    if plan["pilot"]:
+        return gcs.gs_join(tiles_scratch(), f"pilot/oil-gas-{'-'.join(plan['blocks'])}.pmtiles")
+    return rules.TILES["path"]
+
+
+def tiles_record(plan: dict) -> str:
+    if plan["pilot"]:
+        return gcs.gs_join(tiles_scratch(), f"pilot/oil-gas-{'-'.join(plan['blocks'])}.json")
+    return gcs.gs_join(tiles_scratch(), "oil-gas-all.json")
+
+
+def published(path: str) -> bool:
+    return gcs.gdal.VSIStatL(gcs.gs_to_vsi(path)) is not None
+
+
+def run_tiles(plan: dict, work: Path) -> dict:
+    """Fetch the plan's seed blocks, build the three-layer archive, then publish it."""
+    rb.require_batch()
+    otiles = tiles_module()
+    import global_cropland as store  # tiles/global_cropland.py: write_json
+    started = time.perf_counter()
+    work.mkdir(parents=True, exist_ok=True)
+    inputs: dict[str, list[str]] = {"pipelines": [], "sites": []}
+    for stem, layer in (("pipelines", "pipelines"), ("sites", "oil-gas-sites")):
+        cache = work / "seed" / layer
+        cache.mkdir(parents=True, exist_ok=True)
+        for block in plan["blocks"]:
+            record = rb.read_record(seed_object(layer, block, "json"))
+            if record and record.get("rows"):
+                inputs[stem].append(str(rb.fetch_seed(RECIPES[layer], block, record, cache)))
+    fetched = time.perf_counter()
+    con = rb.seedmod.connect(work, SHAPES["tiles"]["duckdb_memory"])
+    archive = work / "oil-gas.pmtiles"
+    built = otiles.build_archive(con, inputs, work / "build", archive)
+    published_ = rb.publish_vector(archive, tiles_dest(plan), plan["pilot"], otiles.MIN_ZOOM, otiles.MAX_ZOOM,
+                                   exact_max=True)
+    result = {**published_, "blocks": len(plan["blocks"]),
+              "seed_files": {k: len(v) for k, v in inputs.items()}, **built,
+              "fetch_seconds": round(fetched - started, 1),
+              "wall_seconds": round(time.perf_counter() - started, 1),
+              "peak_memory_bytes": rb.seedmod.peak_memory_bytes(),
+              "written": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    store.write_json(tiles_record(plan), result)
+    print("tiles " + json.dumps(result), flush=True)
+    return result
+
+
 # ---- collect -------------------------------------------------------------------------
 
 
@@ -428,8 +513,12 @@ def batch_job(prefix: str, kind: str, tasks: int, wheel: str, pilot: bool, plan_
 
     command = (f"python3 /tmp/in/oil_gas/batch.py run-{kind} --plan /tmp/in/{plan_name} --work /tmp/work"
                + (" --pilot-run" if pilot else ""))
-    script = shards.bootstrap(prefix, wheel, (*CODE_FILES, *RECIPE_COPIES), plan_name) + command + "\n"
-    return shards.job_spec(SHAPES[kind], script, tasks, TASKS, gcs.BATCH_ENV)
+    code = TILE_CODE_FILES if kind == "tiles" else CODE_FILES
+    script = shards.bootstrap(prefix, wheel, (*code, *RECIPE_COPIES), plan_name) + command + "\n"
+    spec = shards.job_spec(SHAPES[kind], script, tasks, TASKS, gcs.BATCH_ENV)
+    if kind == "tiles":
+        spec["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["imageUri"] = rb.VECTOR_IMAGE
+    return spec
 
 
 def job_name(kind: str, pilot: str | None) -> str:
@@ -444,14 +533,20 @@ def sources_uploaded() -> bool:
 
 
 def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
-    plan = make_plan(kind, pilot)
+    if kind == "tiles":
+        plan = tiles_plan(pilot)
+        if not pilot and published(rules.TILES["path"]):
+            raise SystemExit(f"{rules.TILES['path']} exists: not overwritten")
+    else:
+        plan = make_plan(kind, pilot)
     work = DATA / "batch"
     work.mkdir(parents=True, exist_ok=True)
     wheel = rb.duckdb_wheel(work)
     prefix = scratch()
     name = job_name(kind, pilot)
     plan_name = f"{name}.plan.json"
-    config = batch_job(prefix, kind, len(plan["groups"]), wheel.name, bool(pilot), plan_name)
+    tasks = 1 if kind == "tiles" else len(plan["groups"])
+    config = batch_job(prefix, kind, tasks, wheel.name, bool(pilot), plan_name)
     (work / "recipe.json").write_text(json.dumps(rules.PIPES, default=str) + "\n")  # the bootstrap fetches one
     copies = []
     for recipe, relative in zip(RECIPES.values(), RECIPE_COPIES):
@@ -461,15 +556,20 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
     (work / plan_name).write_text(json.dumps(plan) + "\n")
     config_path = work / f"{name}.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
-    sizes = [len(g) for g in plan["groups"]]
-    print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, "
-          f"spot {SHAPES[kind]['machine']}")
+    if kind == "tiles":
+        print(f"job {name}: 1 task, {len(plan['blocks'])} blocks, spot {SHAPES[kind]['machine']}, image {rb.VECTOR_IMAGE}")
+    else:
+        sizes = [len(g) for g in plan["groups"]]
+        print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, "
+              f"spot {SHAPES[kind]['machine']}")
     print(f"config {config_path}")
     print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"tasks:  gcloud batch tasks list --job={name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"cancel: gcloud batch jobs delete {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     if kind == "seed":
         print(f"output: {rules.PIPES['seed']['path']} and {rules.SITES['seed']['path']}")
+    elif kind == "tiles":
+        print(f"output: {tiles_dest(plan)}")
     else:
         print("output: " + (gcs.gs_join(scratch(), "pilot/") if pilot else
                             " and ".join(gcs.gs_join(r["sprout"]["path"], "blocks/") for r in RECIPES.values())))
@@ -478,7 +578,7 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
         return
     if kind == "seed" and not sources_uploaded():
         raise SystemExit(f"no sources at {SOURCES}: run python oil_gas/seed.py global --upload")
-    for relative in CODE_FILES:
+    for relative in TILE_CODE_FILES if kind == "tiles" else CODE_FILES:
         gcs.upload_with_gcloud(ROOT / relative, prefix + "code/" + relative)
     for copy, relative in copies:
         gcs.upload_with_gcloud(copy, prefix + "code/" + relative)
@@ -491,8 +591,8 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "collect", "records"))
-    parser.add_argument("kind", nargs="?", choices=("seed", "sprout"))
+    parser.add_argument("command", choices=("submit", "run-seed", "run-sprout", "run-tiles", "collect", "records"))
+    parser.add_argument("kind", nargs="?", choices=("seed", "sprout", "tiles"))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--pilot", nargs="?", const="", help="blocks, for example 00N_000E,30N_110W; with records, the pilot's")
@@ -501,12 +601,14 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "submit":
         if not args.kind:
-            parser.error("submit needs seed or sprout")
+            parser.error("submit needs seed, sprout or tiles")
         command_submit(args.kind, args.pilot or None, args.approved)
     elif args.command == "run-seed":
         run_seed(json.loads(args.plan.read_text()), args.work)
     elif args.command == "run-sprout":
         run_sprout(json.loads(args.plan.read_text()), args.work, args.pilot_run)
+    elif args.command == "run-tiles":
+        run_tiles(json.loads(args.plan.read_text()), args.work)
     elif args.command == "collect":
         command_collect()
     else:

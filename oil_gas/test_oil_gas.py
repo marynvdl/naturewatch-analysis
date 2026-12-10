@@ -305,3 +305,119 @@ def test_a_block_with_only_a_gem_terminal_keeps_its_columns(con, tmp_path):
     result = batch.write_block(con, {"gem_lng": str(lng)}, [], "00N_000E", tmp_path)
     assert result["oil-gas-sites"]["by_kind"] == {"lng": 1}
     assert result["pipelines"]["rows"] == 0
+
+
+# ---- the tiles: oil_gas/tiles.py and the tiles job ------------------------------------------------
+
+
+tiles = batch.tiles_module()
+
+
+def _seed_files(con, tmp_path: Path) -> dict[str, list[str]]:
+    """Two blocks of seed rows, as oil_gas/sprout.py writes them: a line in each, a well and a flare."""
+    pipes = ("SELECT 'osm' AS source, 'w1' AS source_id, 'gas' AS fuel, 'gathering' AS kind, NULL::VARCHAR AS status, "
+             "false AS proposed, 'Line A' AS name, NULL::VARCHAR AS owner, NULL::VARCHAR AS parent, 2001 AS since, "
+             "NULL::VARCHAR AS route_accuracy, NULL::VARCHAR AS gem_id, ST_GeomFromText('LINESTRING (5 5, 5.1 5.1)') AS geometry")
+    proposed = ("SELECT 'gem' AS source, 'P2' AS source_id, 'oil' AS fuel, 'transmission' AS kind, 'proposed' AS status, "
+                "true AS proposed, 'Line B' AS name, 'Owner' AS owner, 'Parent' AS parent, NULL::INTEGER AS since, "
+                "'high' AS route_accuracy, 'P2' AS gem_id, ST_GeomFromText('LINESTRING (15 5, 15.1 5.1)') AS geometry")
+    sites = ("SELECT 'ogim' AS source, s AS source_id, k AS kind, NULL::VARCHAR AS name, 'Op' AS operator, NULL::VARCHAR AS owner, "
+             "'active' AS status, false AS proposed, y AS since, ST_Point(x, 5.0) AS geometry "
+             "FROM (VALUES ('1', 'well', 1990, 5.05), ('2', 'flare', NULL, 15.05)) t(s, k, y, x)")
+    files: dict[str, list[str]] = {"pipelines": [], "sites": []}
+    for stem, sql in (("pipelines", pipes), ("pipelines", proposed), ("sites", sites)):
+        path = tmp_path / f"{stem}-{len(files[stem])}.parquet"
+        con.execute(f"COPY ({sql}) TO '{path}'")
+        files[stem].append(str(path))
+    return files
+
+
+def _features(con, files, layer) -> list[dict]:
+    import io
+    import json
+
+    handle = io.StringIO()
+    tiles.write_layer(con, layer, files, handle)
+    return [json.loads(line) for line in handle.getvalue().splitlines()]
+
+
+def test_a_block_and_a_window_of_the_same_rows_write_the_same_features(con, tmp_path):
+    files = _seed_files(con, tmp_path)
+    window = tmp_path / "window.parquet"
+    con.execute(f"COPY (SELECT * FROM read_parquet({files['pipelines']})) TO '{window}'")
+    by_block = _features(con, files["pipelines"], "pipelines")
+    assert by_block == _features(con, [str(window)], "pipelines")
+    assert len(by_block) == 4  # two lines, two features each
+
+
+def test_wells_start_at_their_zoom_and_the_card_at_the_card_zoom(con, tmp_path):
+    files = _seed_files(con, tmp_path)
+    wells, sites = _features(con, files["sites"], "wells"), _features(con, files["sites"], "sites")
+    assert [f["tippecanoe"] for f in wells] == [{"minzoom": 9, "maxzoom": 9}, {"minzoom": 10, "maxzoom": 13}]
+    assert [f["tippecanoe"]["minzoom"] for f in sites] == [2, 10]
+    assert wells[0]["properties"] == {"since": 1990, "status": "active"}
+    assert wells[1]["properties"] == {"since": 1990, "status": "active", "operator": "Op"}
+    assert sites[0]["properties"] == {"kind": "flare"}  # undated: no `since`, shown every year
+
+
+def test_a_proposed_line_carries_proposed_and_its_card_from_the_card_zoom(con, tmp_path):
+    files = _seed_files(con, tmp_path)
+    low, card = _features(con, files["pipelines"], "pipelines")[2:]
+    assert low["properties"] == {"fuel": "oil", "kind": "transmission", "source": "gem", "proposed": 1}
+    assert card["properties"] == {**low["properties"], "name": "Line B", "status": "proposed", "owner": "Owner",
+                                  "parent": "Parent"}
+    built = _features(con, files["pipelines"], "pipelines")[0]
+    assert "proposed" not in built["properties"]
+
+
+def test_the_tiles_plan_reads_every_block_with_a_row_in_either_seed():
+    pipes = {b: {"rows": 0} for b in batch.blocks.all_blocks()}
+    sites = {b: {"rows": 0} for b in batch.blocks.all_blocks()}
+    pipes["50N_120W"], sites["30N_100W"] = {"rows": 3}, {"rows": 7}
+    plan = batch.tiles_plan(None, pipes, sites)
+    assert plan == {"kind": "tiles", "blocks": ["50N_120W", "30N_100W"], "pilot": False}
+    assert batch.tiles_plan("00N_000E,30N_110W") == {"kind": "tiles", "blocks": ["00N_000E", "30N_110W"], "pilot": True}
+    del sites["10S_020E"]
+    with pytest.raises(SystemExit):
+        batch.tiles_plan(None, pipes, sites)
+
+
+def test_a_pilot_archive_goes_to_scratch_and_the_full_one_to_the_recipe():
+    assert batch.tiles_dest({"blocks": ["00N_000E"], "pilot": True}).startswith(batch.scratch())
+    assert batch.tiles_dest({"blocks": [], "pilot": False}) == "gs://nature-watch-tiles/oil-gas/2026-10/v1/oil-gas.pmtiles"
+
+
+def test_the_tiles_job_runs_on_the_tippecanoe_image_with_the_tile_code():
+    spec = batch.batch_job("gs://x/", "tiles", 1, "duckdb.whl", True, "plan.json")
+    task = spec["taskGroups"][0]["taskSpec"]
+    assert task["runnables"][0]["container"]["imageUri"] == batch.rb.VECTOR_IMAGE
+    assert "oil_gas/tiles.py" in batch.TILE_CODE_FILES and "tiles/pyramid.py" in batch.TILE_CODE_FILES
+
+
+def test_each_layer_is_its_own_run_and_the_join_names_every_source():
+    for layer in ("pipelines", "sites", "wells"):
+        args = tiles.tippecanoe_args(layer, Path("in.geojsons"), Path("out.pmtiles"))
+        assert args[args.index("-l") + 1] == layer
+        assert (args[args.index("-Z") + 1], args[args.index("-z") + 1]) == ("2", "13")
+    assert "--simplification=4" in tiles.tippecanoe_args("pipelines", Path("a"), Path("b"))
+    assert "-r1" in tiles.tippecanoe_args("wells", Path("a"), Path("b"))
+    join = tiles.tile_join_args([Path("p.pmtiles"), Path("s.pmtiles"), Path("w.pmtiles")], Path("oil-gas.pmtiles"))
+    assert join[join.index("-n") + 1] == "oil-gas" and join[-3:] == ["p.pmtiles", "s.pmtiles", "w.pmtiles"]
+    attribution = join[join.index("-A") + 1]
+    for source in ("Global Oil Infrastructure Tracker", "Global Gas Infrastructure Tracker", "OGIM v3.1",
+                   "OpenStreetMap contributors"):
+        assert source in attribution
+
+
+def test_the_window_build_joins_three_layers(con, tmp_path):
+    """build_archive on a tiny seed: one archive with every layer, zooms 2–13."""
+    import shutil
+
+    if not (shutil.which("tippecanoe") and shutil.which("tile-join")):
+        pytest.skip("no Tippecanoe")
+    files = _seed_files(con, tmp_path)
+    dest = tmp_path / "oil-gas.pmtiles"
+    built = tiles.build_archive(con, files, tmp_path / "work", dest)
+    assert {k: v["rows"] for k, v in built["layers"].items()} == {"pipelines": 2, "sites": 1, "wells": 1}
+    assert [layer["id"] for layer in tiles.metadata(dest)["vector_layers"]] == ["pipelines", "sites", "wells"]
+    assert min(map(int, tiles.zoom_stats(dest))) == 2 and max(map(int, tiles.zoom_stats(dest))) == 13
