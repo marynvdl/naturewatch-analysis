@@ -228,6 +228,14 @@ def neighbour_seeds(recipe: dict, block: str, pilot: bool) -> tuple[list[tuple[s
     return found, missing
 
 
+def neighbour_filter(paths: list[str], bounds, pad: float) -> str:
+    """The rows of these seed files whose bbox comes within pad degrees of the bounds."""
+    files = "[" + ", ".join(repr(p) for p in paths) + "]"
+    west, south, east, north = bounds
+    return (f"(SELECT * FROM read_parquet({files}) WHERE bbox.xmin <= {east + pad} AND bbox.xmax >= {west - pad} "
+            f"AND bbox.ymin <= {north + pad} AND bbox.ymax >= {south - pad})")
+
+
 def fetch_seed(recipe: dict, name: str, record: dict, cache: Path) -> Path:
     local = cache / f"{name}.parquet"
     if not (local.exists() and local.stat().st_size == record["bytes"]):

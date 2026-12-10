@@ -160,11 +160,7 @@ def run_seed(plan: dict, work: Path) -> None:
 
 def neighbour_filter(paths: list[str], bounds) -> str:
     """The seed rows of the block and its neighbours that may reach it."""
-    files = "[" + ", ".join(repr(p) for p in paths) + "]"
-    west, south, east, north = bounds
-    pad = SPROUT_PADDING
-    return (f"(SELECT * FROM read_parquet({files}) WHERE bbox.xmin <= {east + pad} AND bbox.xmax >= {west - pad} "
-            f"AND bbox.ymin <= {north + pad} AND bbox.ymax >= {south - pad})")
+    return rb.neighbour_filter(paths, bounds, SPROUT_PADDING)
 
 
 def sprout_complete(record: dict | None, block: str, pilot: bool) -> bool:

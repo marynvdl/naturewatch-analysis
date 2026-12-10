@@ -23,6 +23,7 @@ python oil_gas/tiles.py permian             # data/oil_gas/tiles/oil-gas-<name>.
 python oil_gas/render.py merged permian --box pm_malaga --zoom 15      # the seed rows over imagery
 python oil_gas/render.py sample permian --zoom 8 [--year 2000]         # the archive as the map draws it
 MAPBOX_ACCESS_TOKEN=... python oil_gas/preview.py   # http://localhost:5173/preview.html
+python oil_gas/seed.py global [--upload]    # OGIM layers and block weights; upload every source
 python -m pytest oil_gas                    # in its own session
 ```
 
@@ -197,3 +198,110 @@ Renders are in `data/oil_gas/renders/`: `check-*` every source over imagery, `me
 archive. In the first Permian archive the wells covered the window at zoom 8 and hid the pipelines, so the user chose
 wells from zoom 9. The user approved the bands, the zooms, the card and the merge on 9 December 2026, after the window
 archives on the preview map, drawn in one placeholder colour.
+
+## Task 02
+
+The seeds and the sprouts run as Batch jobs from `oil_gas/batch.py`; its docstring has the commands. A seed block runs
+the rules of `oil_gas/sprout.py` on the block and 10 km around it, and keeps the parts of the lines in the block and the
+sites in it, so a line crossing a block edge is stored once, in pieces.
+
+The GEM files and OGIM's used layers, sorted by bbox, were written on the laptop (`python oil_gas/seed.py global
+--upload`, 136 s, 0.9 GB peak) to `gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/sources/`: 866,595,994 bytes,
+of which the wells are 204 MB. `sources.json` there holds the rows and bytes of each file. The block weights are in
+`data/oil_gas/block-weights.json` (249 blocks hold a GEM or OGIM feature).
+
+The task 01 window figures above were measured before the last change to the merge. The current code gives the Niger
+Delta 361,314 pipeline cells (27,181 dated) and the Permian 3,017,964 (402,982 dated), and the same sites. These are the
+figures the global run is checked against.
+
+### Jobs
+
+| Job | What | Output | Status / cancel |
+| --- | --- | --- | --- |
+| `oil-gas-2026-10-seed-pilot-202612090930` | seed pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W, spot `e2-highmem-2` | `gs://nature-watch-bucket/seeds/pipelines/2026-10/v1/` and `gs://nature-watch-bucket/seeds/oil-gas-sites/2026-10/v1/` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+| `oil-gas-2026-10-sprout-pilot-202612091317` | sprout pilot; failed in 7 s, before any block: DuckDB had no work folder |  |  |
+| `oil-gas-2026-10-sprout-pilot-202612091322` | sprout pilot, the same four blocks, spot `e2-highmem-2` | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
+| `oil-gas-2026-10-seed-pilot-202612091331` | seed pilot rerun, the same four blocks, after the merge kept each run whole (the first pilot's lines came out in 300–600 m parts on Linux, and were deleted) | the seed paths | as above |
+| `oil-gas-2026-10-sprout-pilot-202612091345` | sprout pilot rerun, from the rerun seed (the run before it, `202612091322`, burned the fragmented seed) | `gs://nature-watch-bucket/scratch/oil-gas/pilot/` | as above |
+| `oil-gas-2026-10-seed-202612091435` | seed, 648 blocks in 20 tasks, spot `e2-highmem-2`; four tasks failed on a block with a GEM LNG unit and no OGIM site, 537 blocks written | the seed paths | as above |
+| `oil-gas-2026-10-seed-202612091450` | seed rerun after the fix: the 111 blocks without a record | the seed paths | as above |
+| `oil-gas-2026-10-sprout-202612091458` | sprouts, 648 blocks in 20 tasks, spot `e2-highmem-2` | `gs://nature-watch-bucket/sprouts/pipelines/2026-10/v1/blocks/` and `gs://nature-watch-bucket/sprouts/oil-gas-sites/2026-10/v1/blocks/` | as above |
+
+### Pilot, 9 December 2026
+
+From the rerun jobs `oil-gas-2026-10-seed-pilot-202612091331` (10.6 min with start-up) and
+`oil-gas-2026-10-sprout-pilot-202612091345` (2.1 min with start-up).
+
+| Block | Line parts, km built | Sites | Seed bytes, lines + sites | Seed time, peak | `pipelines` cells (dated), COG bytes | `oil-gas-sites` cells (dated), COG bytes | Sprout time, peak |
+| --- | --- | ---: | --- | --- | --- | --- | --- |
+| 00N_000E | 954; 18,232 | 1,269 | 245,797 + 70,314 | 3.9 s, 0.40 GB | 807,351 (154,473), 4,352,554 | 1,168 (517), 3,519,883 | 103 s, 8.47 GB |
+| 30N_110W | 134,380; 253,983 | 658,858 | 35,007,776 + 21,792,559 | 388 s, 2.42 GB | 11,095,597 (1,957,342), 13,179,796 | 616,044 (446,962), 5,496,938 | 117 s, 8.77 GB |
+| 50N_120W | 192,966; 315,991 | 579,814 | 28,542,937 + 21,730,514 | 183 s, 2.50 GB | 15,663,764 (13,566,644), 16,595,432 | 470,093 (461,801), 5,138,748 | 114 s, 8.66 GB |
+| 30N_100W | 103,722; 334,386 | 1,298,171 | 29,066,768 + 40,870,102 | 582 s, 2.89 GB | 14,786,657 (3,713,765), 17,390,875 | 1,201,857 (556,725), 6,885,808 | 117 s, 8.66 GB |
+
+A sprout takes 50–60 s a block however few its features: most of it is the 40,000 × 40,000 arrays and the COG.
+
+**The first pilot.** Its seed stored cut lines as 300–600 m parts: on Linux, ST_LineMerge left many of a run's 100 m
+pieces apart, and parts under `min_part_m` were dropped (the Niger Delta block kept 4,465 km of GEM line, not 4,907).
+The merge now cuts each run of kept pieces from the line itself. Those seed blocks and the pilot sprouts were deleted
+and both pilots run again.
+
+**Window check.** The pilot seed burned over each window on the window's grid:
+
+| | Niger Delta, window run | Niger Delta, pilot | Permian, window run | Permian, pilot |
+| --- | ---: | ---: | ---: | ---: |
+| Km built: GEM / OGIM / OpenStreetMap | 1,636 / 3,445 / 2,988 | 1,636 / 3,445 / 2,988 | 6,601 / 55,137 / 10,187 | 6,587 / 55,180 / 10,221 |
+| `pipelines` cells (dated) | 361,313 (27,181) | 361,316 (27,168) | 3,017,927 (405,332) | 3,020,532 (402,660) |
+| `oil-gas-sites` cells (dated) | 610 (312) | 610 (312) | 186,327 (136,006) | 186,327 (136,006) |
+
+The block sees what lies past the window's edge: in the Permian, 34 km more untagged OpenStreetMap line is within 5 km
+of a feature, and lines that run out of the window are merged with what lies beyond. Cut from the pilot's block COGs,
+the windows have the same totals (Niger Delta 361,317 pipeline cells, Permian 3,020,527), but cells differ one by one,
+in equal numbers each way (Permian sites: 6,145 only in the window run, 6,167 only in the block). 15,610 of the
+Permian window's 201,313 sites lie exactly on a cell edge, as their sources round to four decimals, and line vertices
+do too: which cell such a point falls in depends on the grid's origin. The global grid is the one that counts.
+
+**Revised estimate.** The four pilot blocks hold 33% of the GEM and OGIM candidate line (4.42 million km) and 53% of
+the sites (4.75 million). 345 blocks hold a candidate line or site, and 334 Energy seed blocks hold utility rows.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Seed | 648 blocks in 20 tasks | spot `e2-highmem-2`, 2–4 task-hours: the pilot's 1,157 s, 0.5–1.2 ms a km of other line, 5 s a block to fetch its Energy seed, and Europe's OpenStreetMap gas networks | about $0.10–0.20 | 0.4–0.7 GB | about $0.01–0.02 |
+| Sprouts | about 345 blocks with lines and 250 with sites, at 50–60 s a sprout | spot `e2-highmem-2`, 9–11 task-hours at 9 GB peak | about $0.45–0.55 | 2.7–3.3 GB (3.5–17 MB a COG) | about $0.06–0.08 |
+
+One-off compute is about $0.55–0.75, against the task 01 estimate of $0.35–0.65 for these two steps: the sprouts take
+longer than estimated because each one with any feature costs a full block. Storage, with the 0.87 GB of sources, is
+about $0.10 a month.
+
+### Run record, 9 December 2026
+
+**Seed.** `oil-gas-2026-10-seed-202612091435` wrote 537 blocks in 9.6 minutes; four of its tasks stopped on a block
+with a GEM LNG unit and no OGIM site, whose site query took its column names from the unnamed GEM part. Every part now
+names its columns, and `oil-gas-2026-10-seed-202612091450` wrote the other 111 blocks in 2.4 minutes.
+
+| Seed | Blocks with rows | Rows | Bytes | Held |
+| --- | ---: | ---: | ---: | --- |
+| `pipelines` | 237 | 757,806 | 288,376,586 | built km: OGIM 1,485,065, OpenStreetMap 1,205,819, GEM 879,503; proposed: GEM 148,501, OGIM 5,149; 236,281 parts dated |
+| `oil-gas-sites` | 236 | 4,751,315 | 158,784,040 | wells 4,537,369, tank batteries 132,219, flares 27,364, injection 14,207, compressors 12,156, processing 10,396, stations 8,468, platforms 3,903, terminals 3,661, refineries 692, GEM LNG units 618 built and 262 proposed; 2,994,751 dated |
+
+46 task-minutes of block work, 2.9 GB peak memory; the slowest blocks are `30N_100W` (582 s), `30N_110W` (388 s) and
+`20N_100W` (357 s).
+
+**Sprouts.** `oil-gas-2026-10-sprout-202612091458`, 63 minutes, 6.9 task-hours of block work, 8.8 GB peak memory;
+no block took more than 72 s a sprout. `python oil_gas/batch.py collect` wrote the VRTs and STAC files.
+
+| Sprout | Blocks with a COG | Marked cells | Dated cells | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `pipelines` | 234 | 168,802,797 (`sources`: OGIM only 67,622,642, OpenStreetMap only 58,623,139, GEM only 42,331,023, two or more 226,993) | 69,113,666 | 968,272,188 |
+| `oil-gas-sites` | 234 | 4,263,012 (wells 4,089,022, tank batteries 102,404, flares 27,344, other kinds 44,242) | 2,715,575 | 835,530,875 |
+
+**Window check.** Cut from the VRTs, the windows match the pilot cell for cell, since the full run skipped the pilot
+blocks: Niger Delta 361,317 pipeline cells (27,168 dated) and 608 site cells; Permian 3,020,527 (402,657) and 186,349.
+The window runs give 361,313 and 610, and 3,017,927 and 186,327. The differences are explained under the pilot: what
+lies past a window's edge, and points on cell edges. The Permian window run's dated cells vary by about 0.1% from run to
+run (405,332 and 404,983 today), as DuckDB numbers the candidate rows in parallel.
+
+**Cost.** About 10–13 spot `e2-highmem-2` task-hours with start-up and the pilots: seed 1.5–3 task-hours, sprouts about
+7.6, pilots about 1.5. At about $0.05 a task-hour with its disk, about $0.50–0.65, within the approved $0.55–0.75.
+Stored: sources 0.87 GB, seeds 0.45 GB, sprouts 1.80 GB, so 3.1 GB, about $0.07 a month. The pilot's scratch objects
+(73 MB) were deleted; the job code (25 MB) stays in `gs://nature-watch-bucket/scratch/oil-gas/code/`.
