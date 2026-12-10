@@ -24,6 +24,8 @@ python oil_gas/render.py merged permian --box pm_malaga --zoom 15      # the see
 python oil_gas/render.py sample permian --zoom 8 [--year 2000]         # the archive as the map draws it
 MAPBOX_ACCESS_TOKEN=... python oil_gas/preview.py   # http://localhost:5173/preview.html
 python oil_gas/seed.py global [--upload]    # OGIM layers and block weights; upload every source
+python oil_gas/batch.py submit tiles [--pilot <blocks>] [--approved]   # the archive, on Batch (task 03)
+python oil_gas/tile_check.py <archive> permian   # its zoom 13 features against the sprouts
 python -m pytest oil_gas                    # in its own session
 ```
 
@@ -305,3 +307,69 @@ run (405,332 and 404,983 today), as DuckDB numbers the candidate rows in paralle
 7.6, pilots about 1.5. At about $0.05 a task-hour with its disk, about $0.50–0.65, within the approved $0.55–0.75.
 Stored: sources 0.87 GB, seeds 0.45 GB, sprouts 1.80 GB, so 3.1 GB, about $0.07 a month. The pilot's scratch objects
 (73 MB) were deleted; the job code (25 MB) stays in `gs://nature-watch-bucket/scratch/oil-gas/code/`.
+
+## Task 03
+
+`oil_gas/batch.py submit tiles` builds `oil-gas.pmtiles` from the two seeds as one task on the places Tippecanoe image
+(spot `e2-standard-8`). A seed block holds only what lies in it, so each block is read once. Each layer's features are
+written block by block (`oil_gas/tiles.py build_archive`, which the window build also runs), each layer is its own
+Tippecanoe run, and tile-join puts the three together. A full run refuses to overwrite the archive or to publish one
+that Tippecanoe extended past zoom 13; it sets the immutable cache header and runs a Range check
+(`roads/batch.py publish_vector`). The window archives built by `build_archive` have the same tiles as before.
+
+`python oil_gas/tile_check.py <archive> <window>` burns the archive's zoom 13 features with the sprout's own rules on the
+sprout grid and compares them cell by cell with the sprout blocks, and counts the sites and wells by kind against the
+seed rows in the window. It copies the blocks it needs with `gcloud storage cp` into `data/oil_gas/check/`.
+
+### Jobs
+
+| Job | What | Output | Status / cancel |
+| --- | --- | --- | --- |
+| `oil-gas-2026-10-tiles-pilot-202612100717` | tiles pilot, 00N_000E, 30N_110W, 50N_120W and 30N_100W | `gs://nature-watch-bucket/scratch/oil-gas/tiles/pilot/oil-gas-00N_000E-30N_110W-50N_120W-30N_100W.pmtiles` | `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`; cancel with `gcloud batch jobs delete <job> ...` |
+
+### Pilot, 10 December 2026
+
+The four task 02 pilot blocks: 432,022 pipeline parts, 132,097 sites and 2,406,015 wells, 57%, 62% and 53% of the
+seeds. 316,204,185 bytes, zooms 2–13 with nothing past 13. 5.9 minutes on the machine (7 with start-up): fetch 6 s,
+features 64 s, Tippecanoe 215 s (wells 128 s), tile-join 44 s; peak 0.66 GB.
+
+| Zoom | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tiles | 4 | 5 | 8 | 12 | 33 | 88 | 286 | 973 | 3,355 | 11,496 | 39,354 | 128,516 |
+| Largest tile (bytes) | 240,650 | 237,978 | 223,779 | 278,524 | 266,624 | 259,115 | 194,658 | 262,141 | 178,795 | 166,531 | 57,347 | 30,813 |
+| Largest `pipelines` | 199,048 | 196,683 | 204,486 | 237,010 | 225,380 | 209,466 | 189,139 | 114,252 | 52,211 | 24,147 | 12,100 | 6,108 |
+| Largest `sites` | 41,311 | 40,809 | 41,001 | 40,834 | 40,802 | 49,035 | 42,612 | 14,060 | 24,869 | 9,836 | 4,784 | 2,468 |
+| Largest `wells` | | | | | | | | 171,021 | 174,860 | 165,703 | 54,992 | 30,435 |
+
+**Drops.** From each layer's Tippecanoe `strategies`, before the join. `pipelines` and `sites` lose features at zooms
+2–7 only (the shortest lines and the densest sites first: at zoom 7, 345,679 line and 113,436 site features dropped
+across tiles), none from zoom 8. `wells` lose the densest at zooms 9 and 10 (571,032 and 588,603), none from 11. Zoom
+13 is whole.
+
+**Sprout check.** The zoom 13 features in each window, burned with `burn_pipelines` and `burn_sites` on the sprout grid,
+against the sprout blocks. "Next to" counts the cells marked on one side only that touch a cell the other side marks.
+
+| Window | Layer | Sprout cells | Tile cells | In both | Only one (next to the other) | Value differs | `since` differs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Niger Delta | `pipelines` | 361,317 | 361,359 | 351,734 | 19,208 (19,208) | 92 | 4 |
+| Niger Delta | `oil-gas-sites` | 608 | 610 | 585 | 48 (48) | 0 | 0 |
+| Permian | `pipelines` | 3,020,527 | 3,020,317 | 2,973,027 | 94,790 (94,725) | 1,179 | 784 |
+| Permian | `oil-gas-sites` | 186,349 | 186,330 | 179,241 | 14,197 (14,197) | 1 | 117 |
+
+The tiles are simplified (`--simplification=4`, about 5 m at zoom 13) and quantised to about 1 m, so a line or point
+near a cell edge marks the cell beside the sprout's; task 02 found 15,610 of the Permian sites on cell edges. Where the
+`sources` or `since` of a shared cell differ, two lines of different sources or years meet in it or next to it. Two
+short OGIM lines in the Permian come out of zoom 13 as points.
+
+Sites and wells by kind in the window, the archive's copies in two tiles counted once: the Niger Delta matches the seed
+in every kind. The Permian matches in every kind but the wells: 197,905 against 197,922, as 16 seed wells sit at the
+same place as another with the same attributes and draw as one; one is not traced.
+
+Renders in `data/oil_gas/renders/sample-*-oil-gas-00N_000E-30N_110W-50N_120W-30N_100W*.png` (not committed): the
+Permian and Niger Delta at zoom 8, the Permian also in 2000, `pm_malaga` and `nd_forest` at zoom 13, and Alberta at
+zoom 7.
+
+**Revised estimate.** The world has about 1.8 times the pilot's rows. Low zooms are capped by the tile size, and
+outside the pilot blocks lines are longer and sparser: 12–20 minutes of task work. One spot `e2-standard-8` task, about
+$0.02–0.04 with its disk, under the task 01 estimate of about $0.10. The archive is about 0.55–0.8 GB (the pilot's
+layers scaled by their share of the seeds), about $0.02 a month. The pilot cost under $0.01.

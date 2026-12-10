@@ -37,7 +37,7 @@ def config(tiles: Path) -> dict:
     boxes = yaml.safe_load((HERE / "boxes.yaml").read_text())["boxes"]
     return {"token": os.environ.get("MAPBOX_ACCESS_TOKEN", ""),
             "archives": [f"/tiles/{p.name}" for p in sorted(tiles.glob("*.pmtiles"))],
-            "windows": {b["name"]: b["bounds"] for b in boxes if b["kind"] == "window"},
+            "windows": {b["name"]: b["bounds"] for b in boxes if b["kind"] in ("window", "view")},
             "checks": {b["name"]: b["bounds"] for b in boxes if b["kind"] == "check"},
             "years": [*range(1920, 2000, 10), *range(2000, 2027)],
             "well_min_zoom": t.WELL_MIN_ZOOM, "card_min_zoom": t.CARD_MIN_ZOOM}
