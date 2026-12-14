@@ -240,3 +240,27 @@ How the ranges were made:
 - **Tiles.** The Permian window stores about 90 bytes a feature across zooms (21,865,640 bytes for 243,627 features). The world has about 5.7 million features: 4.5 million wells, about 1 million kept lines, 170,000 sites. Low zooms drop features past each layer's tile size share.
 
 One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
+
+## dam-records-v1 (draft)
+
+`recipes/dam-records-v1.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
+
+### Expected cost, written 12 December 2026 before any job
+
+Scaled from the task 01 sample. The South Africa blocks (26,642 dams) ran the id, point and barrier rules in seconds on the laptop; the world has about 1.1 million dams. Storage is $0.023 per GB a month.
+
+| Step | Work | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Records (task 02) | `dam_id`, one point and the barrier per 10° block from the v3 seed, then the Wikidata and register matches (South Africa, the United States, Norway: 160 MB of downloads) and the year order | spot `e2-standard-4`, 1–2 task-hours | about $0.05–0.10 | 0.1–0.3 GB | under $0.01 |
+| Load (task 02) | about 100,000 rows (60,000–200,000) into the hosted `dams` table, after approval | the laptop | $0 | about 50 MB of the database's 4.1 GB | no change to the plan |
+| Tiles v4 (task 02) | the slim shapes and one point per dam, one Tippecanoe run, as v3 | one spot `e2-standard-8`, about 40 minutes | about $0.07–0.21 | 1.5–4 GB | about $0.04–0.09 |
+| Global Surface Water, deferred on 14 December 2026, JRC tiles | download the about 350 tiles that hold dams for 38 years (about 13,000 tiles, 170 GB), count cells per reservoir, delete the tiles | 4–8 spot `e2-small` downloading in parallel for 3–6 days, then about 1 task-hour to count | about $3–8, mostly machine-hours waiting on the JRC server; download into Google Cloud is free | the first-year table, under 0.1 GB | under $0.01 |
+| Global Surface Water, deferred, Earth Engine | count cells per reservoir in `JRC/GSW1_4/YearlyHistory`, exported as a table | Earth Engine, hours | none for noncommercial use; needs a project registered for Earth Engine | under 0.1 GB | under $0.01 |
+
+How the ranges were made:
+
+- **Records.** The South Africa blocks have 2.4% of the world's dams and took seconds; the global run reads the v3 seed (3–10 GB) once and the 34 MB Wikidata extract.
+- **Tiles.** The v3 water tiles ran in about 40 minutes for $0.07–0.21; v4 drops the copied attributes and adds one point per dam.
+- **Global Surface Water.** The Kruger window took 2 hours 6 minutes for 38 tiles of about 13 MB, about 65 KB a second. The time is the JRC server, so parallel downloads only help if it allows them.
+
+One-off compute for task 02 is about $0.12–0.31. Global Surface Water, if it comes back from Deferred, is about $3–8 through the JRC tiles, or nothing through Earth Engine once a project is registered.
