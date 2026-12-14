@@ -258,3 +258,24 @@ It failed in 9 s, before it read any data: `water/tiles.py` imports `tiles/pyram
 gcloud batch jobs describe dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+The second run SUCCEEDED in 85 s; the blocks took 68 s, 9 of them fetching seeds, at a peak of 1.36 GB. It read 259,021 stream and river lines. Against the task 01 sample of the same blocks (Dam id, Barrier, Years and properties, Table size above):
+
+| | Task 01 sample | Pilot |
+|---|---|---|
+| dams | 26,642 | 26,644 after the merge (26,646 block rows; 2 dams in two blocks) |
+| full, partial, offstream, unknown | 8,690, 27, 583, 17,342 (no stream lines read) | 10,281, 27, 583, 15,753: 1,591 wall-less reservoirs meet a stream or river |
+| Wikidata matches | 348 | 348 |
+| South Africa register matches | 657 | 662, now with Global Dam Watch names too; 475 ambiguous |
+| table rows | 3,132 | 3,141 (58,511 bytes of Parquet) |
+| dated | 1,148 | 1,145, and 133 "built before" |
+| points by last zoom 9–13 | 3,369; 5,759; 11,097; 2,637; 3,780 | 3,369; 5,759; 11,097; 2,637; 3,782 |
+
+Years by source in the pilot: the South Africa register 617, Global Dam Watch 495, OpenStreetMap 17 and Wikidata 16. Three are after 2016. The merged files are in `gs://nature-watch-bucket/scratch/dams/pilot/records/`. In the local stack, `load` wrote the 3,141 rows in 0.2 s and `check` passed: 1,032,192 bytes, `anon` reads and cannot write.
+
+**Tiles pilot.** A first submission, `dams-2026-10-tiles-pilot-202612141513`, planned 0 blocks: the plan read the full run's records instead of the pilot's. It was deleted before it ran, and the plan was fixed. Resubmitted as `dams-2026-10-tiles-pilot-202612141515`: 1 task, the 6 pilot blocks, spot `e2-standard-8`. It writes `gs://nature-watch-bucket/scratch/dams/pilot/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210   # cancel
+```

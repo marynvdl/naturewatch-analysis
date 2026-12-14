@@ -234,7 +234,7 @@ def make_plan(kind: str, pilot: str | None) -> dict:
     """Records: the blocks that store a Water feature (water/batch.py tiles_plan), in runs of similar seed rows.
     Tiles: the blocks with a record."""
     if kind == "tiles":
-        found = block_records(bool(pilot))
+        found = block_records(pilot is not None)
         if pilot is not None and pilot != "":
             found = {b: r for b, r in found.items() if b in pilot.split(",")}
         return {"kind": "tiles", "blocks": sorted(found, key=blocks.all_blocks().index), "pilot": bool(pilot is not None)}
