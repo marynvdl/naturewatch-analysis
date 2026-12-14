@@ -7,6 +7,9 @@
   python dams/render.py map kruger --bbox W S E N --zoom 10 [--no-imagery]
       The proposed map look at a map zoom (512 px tiles, as the app): reservoirs filled in the layer blue, walls from
       zoom 10, and each dam's point while its point_max_zoom reaches the zoom. Written to data/dams/renders/.
+  python dams/render.py tiles data/dams/tiles/water-kruger.pmtiles --bbox W S E N --zoom 10 [--no-imagery]
+      The same look drawn from a v4 archive (task 02): each tile at the zoom read with tippecanoe-decode. Undated
+      dams in the layer blue, dated ones orange, works grey. Written to data/dams/renders/tiles-<archive>-z<zoom>.png.
 """
 from __future__ import annotations
 
@@ -140,6 +143,55 @@ def render_map(name: str, bbox, map_zoom: int, use_imagery: bool, out: Path | No
     return canvas.save(path)
 
 
+def tiles_in(archive: Path, bbox, zoom: int):
+    """(layer, properties, shape) of every feature in the archive's tiles at `zoom` that meet bbox."""
+    import json
+    import math
+    import subprocess
+
+    from shapely.geometry import shape
+
+    west, south, east, north = bbox
+
+    def tile(lon, lat):
+        n = 2 ** zoom
+        y = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+        return int((lon + 180) / 360 * n), int(y)
+
+    x0, y0 = tile(west, north)
+    x1, y1 = tile(east, south)
+    for x in range(x0, x1 + 1):
+        for y in range(y0, y1 + 1):
+            decoded = subprocess.run(["tippecanoe-decode", str(archive), str(zoom), str(x), str(y)],
+                                     capture_output=True, text=True)
+            if decoded.returncode or not decoded.stdout.strip():
+                continue
+            for layer in json.loads(decoded.stdout)["features"]:
+                for feature in layer.get("features", []):
+                    yield layer["properties"]["layer"], feature["properties"], shape(feature["geometry"])
+
+
+def render_tiles(archive: Path, bbox, map_zoom: int, use_imagery: bool) -> Path:
+    orange = (230, 120, 20)
+    canvas = Canvas(bbox, map_zoom + 1, use_imagery)
+    features = list(tiles_in(archive, bbox, map_zoom))
+    for layer, props, geom in features:
+        colour = orange if props.get("since") else BLUE
+        if layer == "reservoirs":
+            canvas.shape(geom, fill=(*colour, 191))
+        elif layer == "works":
+            canvas.shape(geom, outline=(120, 120, 120, 255), width=1)
+    for layer, props, geom in features:
+        if layer != "dams":
+            continue
+        colour = orange if props.get("since") else BLUE
+        if geom.geom_type == "Point":
+            canvas.dot(geom.x, geom.y, 1.5 * 2, fill=(*colour, 255))
+        else:
+            canvas.shape(geom, outline=(*colour, 255), width=2 if map_zoom < 13 else 4)
+    return canvas.save(DATA / "renders" / f"tiles-{Path(archive).stem}-z{map_zoom}.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -153,8 +205,15 @@ def main() -> None:
     m.add_argument("--zoom", type=int, required=True)
     m.add_argument("--no-imagery", action="store_true")
     m.add_argument("--out", type=Path)
+    t = sub.add_parser("tiles")
+    t.add_argument("archive", type=Path)
+    t.add_argument("--bbox", type=float, nargs=4, required=True)
+    t.add_argument("--zoom", type=int, required=True)
+    t.add_argument("--no-imagery", action="store_true")
     args = parser.parse_args()
-    if args.command == "dam":
+    if args.command == "tiles":
+        print(render_tiles(args.archive, tuple(args.bbox), args.zoom, not args.no_imagery))
+    elif args.command == "dam":
         print(render_dam(args.name, args.dam_id, args.zoom))
     else:
         print(render_map(args.name, tuple(args.bbox), args.zoom, not args.no_imagery, args.out))

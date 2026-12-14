@@ -202,3 +202,57 @@ An undated dam shows in every year of the 2016–2025 timeline, as a dam built b
 ## Table size
 
 A `dams` row is kept for a dam with a name, a year or Global Dam Watch data: Kruger 134 of 444 (30%), Orange 57 of 490 (12%), Laos 56 of 1,858 (3%), South Africa blocks 3,132 of 26,642 (12%). The v3 archive holds about 1.56 million dam and reservoir shapes, or about 1.1 million dams at the South Africa ratio of 0.73 dams a shape. With every Global Dam Watch dam (41,145), the named OpenStreetMap dams (5% in the South Africa blocks) and the 3,551 Wikidata names, the table holds about 100,000 rows (60,000–200,000), about 50 MB with its indexes at about 0.5 KB a row. A row for every dam would be about 1.1 million rows, about 300 MB.
+
+## Task 02: records, the `dams` table and the v4 tiles
+
+The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v1.yaml`.
+
+```
+python dams/sources.py prepare --upload                 # the year sources as Parquet, and the countries, to seeds/dams/sources/
+python dams/records.py kruger                           # one window's block records, on the laptop (no stream read
+                                                        # unless data/water/basewater/<window>.parquet is there)
+python dams/merge.py data/dams/records/kruger data/dams/records/orange --out data/dams/merged/windows
+python dams/tiles.py kruger                             # a window's v4 archive from those, to data/dams/tiles/
+python dams/render.py tiles data/dams/tiles/water-kruger.pmtiles --bbox 31.55 -25.55 31.95 -25.3 --zoom 10
+python dams/batch.py submit records --pilot 30S_030E [--approved]
+python dams/batch.py records --pilot                    # totals of the block records
+python dams/batch.py merge --pilot                      # dams/merge.py on this computer, then uploads the merged files
+python dams/batch.py submit tiles --pilot [--approved]
+python dams/load.py counts|load|check [--pilot]         # DATABASE_URL (local stack by default) or SUPABASE_ACCESS_TOKEN
+```
+
+**Steps.**
+- `records.py` runs per 10° block. It applies the task 01 rules (`model.py`, `barrier.py`, `match.py`) to the block's v3 dam rows, as `water/tiles.py` writes them. Before the stream test, it reads the Overture `base/water` stream and river lines that meet the block's wall-less OpenStreetMap reservoirs.
+- `merge.py` joins the blocks:
+  - A dam in two blocks becomes one.
+  - Matches by position go to the nearest dam.
+  - South Africa's register is matched by name inside South Africa.
+  - The year order is applied, and each card value is taken from the first source that has it.
+  - Natural Earth gives each dam its `iso3`.
+- `tiles.py` writes the slim archive.
+- `load.py` replaces the table's rows in one transaction. It connects through naturewatch-app's `supabase/import_wdpa.py`.
+
+**Prepared sources** (`gs://nature-watch-bucket/seeds/dams/sources/`, 14 December 2026, 14,268,618 bytes):
+
+| File | Rows | With a year | With a position |
+|---|---|---|---|
+| `wikidata.parquet` | 111,714 | 12,168 | 111,714 |
+| `register_us.parquet` | 92,545 | 73,605 | 92,545 |
+| `register_no.parquet` | 3,172 | 2,868 | 3,172 |
+| `register_za.parquet` | 5,710 | 4,578 | 0 |
+| `countries.parquet` | 258 Natural Earth 1:10m countries, version 5.1.1, public domain | | |
+
+Five Wikidata items of task 01 have no readable coordinate and are left out.
+
+**Windows on the laptop.** The block records give the task 01 counts:
+- Kruger: 444 dams; 319 full, 2 partial, 17 offstream and 106 unknown; 28 Wikidata matches.
+- Orange: 490 dams; 223 full, 2 partial, 10 offstream and 255 unknown; 4 Wikidata matches.
+
+Their merge holds 934 dams and 194 table rows. Loaded into the local stack, it passed `check`: 81,920 bytes, `anon` reads and cannot write.
+
+**Records pilot.** Approved with the task file: the six South Africa blocks of the task 01 sample in one task on spot `e2-standard-4`. Submitted on 14 December 2026 at 14:03 UTC as `dams-2026-10-records-pilot-30s-010e-and-5-202612141400`. It writes to `gs://nature-watch-bucket/scratch/dams/pilot/records/blocks/` and `gs://nature-watch-bucket/scratch/dams/pilot/blocks/`.
+
+```
+gcloud batch jobs describe dams-2026-10-records-pilot-30s-010e-and-5-202612141400 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-pilot-30s-010e-and-5-202612141400 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
