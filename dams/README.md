@@ -279,3 +279,10 @@ Years by source in the pilot: the South Africa register 617, Global Dam Watch 49
 gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+It failed in 13 s: `import tiles` in the job found the repo's `tiles/` folder, not `dams/tiles.py`. `dams/batch.py` now loads the file by its path. Resubmitted as `dams-2026-10-tiles-pilot-202612141653`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210   # cancel
+```

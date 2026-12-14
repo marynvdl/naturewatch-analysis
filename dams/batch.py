@@ -161,7 +161,7 @@ def run_records(plan: dict, work: Path) -> None:
 
 
 def run_tiles(plan: dict, work: Path) -> dict:
-    import tiles  # dams/tiles.py
+    tiles = _load("dams_tiles", HERE / "tiles.py")  # by path: the repo's tiles/ folder is on sys.path too
 
     rb.require_batch()
     pilot = plan["pilot"]
