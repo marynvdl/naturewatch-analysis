@@ -1,0 +1,204 @@
+# Dams: records, years and barriers
+
+Task 01 of the Dam Years parcel (`../naturewatch-app/docs/parcels/dam-years.md`): the dam model and the free year sources, sampled on the laptop. Nothing is written to a bucket or to Supabase. The draft recipe is `cookbook/recipes/dam-records-v1.yaml`. It reads the v3 dam features of `water/` and changes nothing there.
+
+## Run
+
+```
+python dams/features.py za              # South Africa's six 10° blocks through the v3 dam rules
+python dams/model.py kruger             # dam_id, one point per dam; also orange, laos, za
+python dams/barrier.py kruger           # barrier signals and class
+python dams/render.py dam kruger osm:w487144028
+python dams/render.py map kruger --bbox 31.55 -25.55 31.95 -25.3 --zoom 10
+python dams/sources.py wikidata         # every Wikidata dam and reservoir with a coordinate
+python dams/sources.py wikipedia        # the South Africa and Laos list pages
+python dams/match.py wikidata gdw       # also kruger, orange, laos, za
+python dams/match.py wikipedia za
+python dams/match.py register-za za     # the register file, downloaded by hand (below)
+python dams/match.py register us        # registers with positions against Global Dam Watch; also no
+python dams/properties.py               # card gaps each source fills
+python dams/gsw.py kruger               # first year with water, Global Surface Water
+python -m pytest dams                   # in its own session
+```
+
+The data sits in `data/dams/` (not committed):
+
+| Path | Bytes | What |
+|---|---|---|
+| `seed/{infra,water}/` | 116 MB | the v3 seed blocks `30S_010E`–`40S_030E`, copied once from the bucket (under $0.02 of egress) |
+| `wikidata/` | 34 MB | `items.csv`, `names.csv` and `record.json` |
+| `wikipedia/` | 72 KB | the list pages' wikitext, with their revision ids |
+| `registers/za/` | 684 KB | `List of Registered Dams Jul2025.xlsx` |
+| `registers/us/` | 70 MB | `nid.csv` from `https://nid.sec.usace.army.mil/api/nation/csv`, updated 11 December 2026 |
+| `registers/no/` | 88 MB | NVE `VassdragsreguleringVannkraft` layers 5 (dams) and 9 (reservoirs) as GeoJSON, fetched 14 December 2026 |
+| `registers/br/` | 14 MB | SNISB annex to the 2024/2025 dam safety report |
+| `gsw/tiles/` | | one Global Surface Water tile per year |
+
+## Sources
+
+| Source | Release | Licence | Rows | What it gives |
+|---|---|---|---|---|
+| Global Dam Watch v1.0 | 2024 | CC BY 4.0 | 41,145 dams | `YEAR_DAM` (15,229), `PRE_YEAR` "built before" (2,518 more), `DAM_TYPE`, `INSTREAM`, `DOR_PC` |
+| OpenStreetMap via Overture | `2026-10-21.0` | ODbL | | `start_date` (68 of 9,263 dams in the South Africa blocks), `wikidata` on infrastructure dams (89) |
+| Wikidata | fetched 12 Dec 2026 from the QLever mirror | CC0 | 111,719 dams and reservoirs, 320,067 names | a date on 12,175: inception 11,112, service entry 2,096, official opening 375; height, volume, operator, owner, river, use, English article |
+| English Wikipedia lists | revisions 1340076904 (South Africa), 1348060165 (Laos) | CC BY-SA 4.0 | 124 rows (South Africa) | year completed, wall height, coordinate. The Laos page is prose with links. |
+| South Africa, List of Registered Dams | July 2025, Department of Water and Sanitation, Dam Safety Office | government publication, no licence stated | 5,710 | completion year (4,578), wall height, capacity, purpose, dam type, owner group (A agriculture 4,563, M municipal, W the department, O other). No coordinates. |
+| United States, National Inventory of Dams | 11 December 2026, US Army Corps of Engineers | US government work, public domain | 92,706 (92,545 with a position) | `Year Completed` (73,605), name, river, owner, purposes, height, storage |
+| Norway, NVE dams | 14 December 2026, NVE map service `VassdragsreguleringVannkraft` | NLOD 1.0 | 3,172 dams, 1,542 reservoirs | `idriftsattAar`, year in service (2,868 dams); purpose, owner, reservoir polygons with their own year |
+| Brazil, SNISB | annex to the 2024/2025 report, to 31 December 2024 | no licence stated | 28,085, all with a position | no build year: `Fase_da_Vida_Data_Inicio` is when the current phase began, 1,026 of them in 2020, so it reads as a registration date. Left out. |
+| JRC Global Surface Water, yearly classification | 1984–2020 on the JRC open data server, 2021 in `gs://global-surface-water` | CC BY 4.0, © European Union 1995–2021 | | water or not per 30 m cell per year |
+
+The Department of Water and Sanitation site refuses automated requests (HTTP 403), so the register was downloaded by hand from <https://www.dws.gov.za/DSO/Publications.aspx>.
+
+## Dam id
+
+`gdw:<GDW_ID>`, else `osm:<reservoir osm_id>`, else `osm:<wall osm_id>`. A wall takes the id of the largest reservoir it touches (within 0.0001°), else its matched Global Dam Watch dam. An OpenStreetMap reservoir touched by a wall matched to a Global Dam Watch dam takes that dam's id.
+
+| | Kruger | Orange | Laos | South Africa blocks |
+|---|---|---|---|---|
+| shapes: reservoirs, walls, Global Dam Watch points | 430, 283, 47 | 424, 220, 41 | 1,765, 284, 33 | 25,115, 9,263, 1,887 |
+| dams | 444 | 490 | 1,858 | 26,642 |
+| with a Global Dam Watch id | 50 | 41 | 33 | 1,887 |
+| walls touching 2+ reservoirs (go to the largest) | 3 | 11 | 21 | 258 |
+| reservoirs with 2+ walls (saddle dams, one id) | 5 | 9 | 11 | 454 |
+| dams with 2+ reservoirs | 5 | 1 | 0 | 89 |
+| OpenStreetMap reservoirs between 2+ Global Dam Watch dams | 0 | 0 | 0 | 0 |
+| a wall without water | 19 | 67 | 93 | 1,634 |
+| a reservoir without a wall or Global Dam Watch point | 162 | 267 | 1,568 | 17,342 |
+| a Global Dam Watch point only | 1 | 2 | 0 | 46 |
+
+The South Africa blocks reach into Namibia, Botswana, Zimbabwe, Mozambique, Lesotho and Eswatini; 23,056 of the dams lie inside South Africa (geoBoundaries ADM0). Model run: under 4 s and 360 MB for the blocks.
+
+## One point per dam
+
+The point is the largest reservoir's pole of inaccessibility (`shapely.ops.polylabel`), else the middle of the longest wall, else the Global Dam Watch point. In v3 a reservoir without a wall has no dot: 17,342 dams in the South Africa blocks.
+
+Proposed rule: the point is drawn to the last zoom at which its reservoir is under 4 px across (the side of a square of its area, 512 px tiles), and at least to zoom 9. Thresholds:
+
+| Zoom | Equator | 30° | 60° |
+|---|---|---|---|
+| 10 | 0.094 km² | 0.070 km² | 0.023 km² |
+| 11 | 0.023 km² | 0.018 km² | 0.006 km² |
+| 12 | 0.006 km² | 0.004 km² | 0.0015 km² |
+| 13 | 0.0015 km² | 0.0011 km² | 0.0004 km² |
+
+The tiles can carry this as each point's Tippecanoe `maxzoom`, so the map needs no filter. Point counts by last zoom, South Africa blocks: 9: 3,369; 10: 5,759; 11: 11,097; 12: 2,637; 13: 3,780.
+
+Renders in `data/dams/renders/map-{kruger,orange}-z{7,10,13}.png`: at zoom 7 every dam is a dot; at 10 the small farm dams are dots and the larger reservoirs fills; at 13 almost only fills.
+
+## Barrier
+
+Signals: Global Dam Watch `DAM_TYPE` (Lock and Low Permeable Dam come from GROD, Yang et al. 2022), `INSTREAM` (against a RiverATLAS reach), `DOR_PC`; whether the dam has an OpenStreetMap wall; whether a wall or reservoir meets an Overture stream or river line (only where a window read holds the lines).
+
+Imagery check of 20 dams (`data/dams/renders/dam-*.png`):
+- The Global Dam Watch Low Permeable Dams on the Orange (gdw:41042, gdw:41043) and in Kruger (gdw:40796) are weirs across the river, partial. gdw:40795 is marked Low Permeable, but its matched OpenStreetMap wall belongs to the storage dam beside the river: a match error of the 1 km rule.
+- Global Dam Watch Offstream dams in Kruger (gdw:29543, gdw:32471) are storage dams beside the river.
+- Of 8 OpenStreetMap dams whose wall and water meet no stream line, 4 have a wall across a drainage line OpenStreetMap does not map (Orange w662907068, w588504364, r7963949; Laos w28375578). One Laos reservoir (w374695890) is a bunded pond among paddies, truly offstream. A first rule that called these offstream was dropped.
+
+Proposed rule:
+
+| Class | Rule |
+|---|---|
+| partial | Global Dam Watch Lock or Low Permeable Dam |
+| offstream | Global Dam Watch Offstream |
+| full | Global Dam Watch Dam or Lake Control Dam, instream; an OpenStreetMap dam with a wall; an OpenStreetMap reservoir without a wall that meets a stream or river line |
+| unknown | an OpenStreetMap reservoir without a wall that meets no line, or where no lines are read |
+
+| | full | partial | offstream | unknown | weirs in `works` |
+|---|---|---|---|---|---|
+| Kruger | 319 | 2 | 17 | 106 | 74 |
+| Orange | 223 | 2 | 10 | 255 | 97 |
+| Laos | 497 | 0 | 5 | 1,356 | 25 |
+| South Africa blocks (no stream lines read) | 8,690 | 27 | 583 | 17,342 | 1,746 |
+
+Weirs are the main partial barriers. They stay in `works` rather than becoming dams, and on 14 December 2026 the user chose to count every OpenStreetMap weir as partial, which makes South Africa's partial barriers 1,773 rather than 27. A global stream test would need stream lines in the build, such as the Overture `base/water` streams or HydroRIVERS.
+
+## Years and properties
+
+Matching (`dams/match.py`): a wall's `wikidata` tag; else a source name equal to a dam name after generic words are cut (dam, reservoir, barrage, presa, ...), one inside the other, or a similarity of at least 0.85, within 5 km of one of the dam's shapes; else, for an unnamed dam, the nearest item within 0.5 km of its wall or point.
+
+| | matched | years gained | of which beyond Wikidata | agrees with Global Dam Watch (same year, within 2) |
+|---|---|---|---|---|
+| Wikidata, worldwide against Global Dam Watch | 10,547 (6,995 by name, 3,552 near) | 831 (769 near) | | 798 and 1,177 of 1,662 |
+| Wikidata, South Africa blocks | 348 (83 tag, 246 name, 19 near) | 41 | | 28 and 52 of 115 |
+| Wikidata, Kruger, Orange, Laos | 28, 4, 24 | 3, 0, 0 | | |
+| Wikipedia list, South Africa | 110 of 124 rows | 18 | 1 | 14 and 29 of 86 |
+| Register, South Africa | 657 of 5,710 rows (621 by a unique name, 36 by name and river); 475 ambiguous | 347 | 325 | 43 and 89 of 237 |
+
+Hand check: 20 Wikidata matches that gain a year (12 near, 8 by name, mostly China) are the same reservoir by name or place. The register's disagreements with Global Dam Watch are the GRanD years, which often date a raising or refurbishment: Buffelspoort 1937 in the register, 1979 in GRanD; Boskop 1959 against 1981. River and capacity agree on these (Buffelspoort, Sterkstroom, 10.33 against 10.3 million m³). Of the 196 GRanD years among the matches, 59 are within 2 years of the register. The register's wall heights are within 2 m of Global Dam Watch's on 79 of 111.
+
+The register is limited by names: only 1,591 of the 23,056 dams inside South Africa have a name, so 4,578 rows find no dam. Years after 2016: 1 from the register.
+
+A dam's year is taken from the first source that has one, in this order: an approved edit, a national register, Global Dam Watch, OpenStreetMap, Wikidata, then Global Surface Water. On 12 December 2026 the user chose to put the registers before Global Dam Watch, because a GRanD year often dates a raising rather than the first wall (Buffelspoort above).
+
+The register's publications page also lists a Google Earth overlay of the Category 1–3 dams (January 2023). Its download answered "resource not found" to the user, and the site refuses automated requests. With positions, matching would no longer need a name, and many more of the 5,710 rows would find their dam.
+
+National registers with positions match by place, not name. Against Global Dam Watch, within 1 km (`python dams/match.py register us`):
+
+| | rows with a year | after 2016 | Global Dam Watch dams in the country (dated) | matched | years gained on them | agree (same, within 2) | rows with a year left for OpenStreetMap dams |
+|---|---|---|---|---|---|---|---|
+| United States | 73,605 of 92,545 | 454 | 4,862 (4,248) | 4,443 | 377 | 3,438 and 3,674 of 3,853 | 69,375 |
+| Norway | 2,868 of 3,172 | 278 | 179 (121) | 152 | 43 | 86 and 99 of 106 | 2,719 |
+
+The last column is an upper bound: how many find an OpenStreetMap dam is measured in the global build, since the sample holds only South Africa's seed blocks. On 14 December 2026 the user chose to add every national register we can reach. Not reached:
+
+- **Spain**, MITECO's Inventario de Presas y Embalses: the download server reset the connection, and MITECO says on datos.gob.es that completion years are not yet published (planned for 2026).
+- **India**, the Central Water Commission's National Register of Large Dams: `cwc.gov.in` answered HTTP 401.
+- **Brazil**: reached, but without a build year (Sources above).
+
+Card gaps filled (`data/dams/match/properties.json`):
+
+| Property | Global Dam Watch has it | Wikidata fills, worldwide | Register fills, South Africa |
+|---|---|---|---|
+| name | 10,096 of 41,145 | 3,551 unnamed Global Dam Watch dams | |
+| height | 9,311 | 712 | 657 matched dams, 61 more from the Wikipedia list |
+| capacity | 35,334 | 4 | 656 |
+| operator | none | 384 | |
+| owner | none | 227 | owner group on 657 |
+| river | 9,501 | 82 | 647 |
+| main use / purpose | 8,435 | 427 | 650 |
+| English Wikipedia article | | 3,620 | |
+
+## Global Surface Water
+
+Reading the yearly tiles in place over HTTP failed after 18 minutes: the JRC server dropped range requests (HTTP 502 and empty replies), and 2021 is not on it. `dams/gsw.py` now downloads each year's tile once with retries (about 13 MB a 10° tile) and takes 2021 from `gs://global-surface-water/downloads2021/yearly/`.
+
+Kruger window, 409 reservoirs of 403 dams, 38 years (1984–2021) read with `python dams/gsw.py kruger`. The first year with water is the first year in which at least a quarter of the reservoir's cells are water, among years in which no more than half are missing. A reservoir that already holds water in its first valid year is stored as "before" that year (1984 or 1985).
+
+| Reservoir size (30 m cells) | reservoirs | a first year | before 1985 | never a quarter water |
+|---|---|---|---|---|
+| under 10 (under 0.009 km²) | 116 | 2 | 0 | 114 |
+| 10–99 | 204 | 48 | 31 | 125 |
+| 100 and more | 89 | 48 | 30 | 11 |
+| all | 409 | 98 | 61 | 250 |
+
+Two first years are after 2016.
+
+Check against the 33 dams in the window with a known year (register, else Global Dam Watch, else OpenStreetMap), taking each dam's largest reservoir:
+
+- **Built in 1985 or later, 12 dams.** 8 within a year, 9 within 2, 2 off by 3–4 (gdw:24272 1997 against 1994, gdw:24273 1989 against 1985), and one small OpenStreetMap reservoir never reaches a quarter water.
+- **Built before 1985, 21 dams.** 13 "before", or first water in 1984–1985, which is right (gdw:6695's first valid year is 1986). 4 get a first year 13–28 years late (gdw:24176 1973 against 1990, gdw:24177 1973 against 1986, gdw:29541 1971 against 1999, osm:w183207544 1968 against 1991): these lowveld reservoirs stood dry or low through the early years. 4 small OpenStreetMap reservoirs never reach a quarter water.
+
+So the read dates a large reservoir well, and a year from it is a "first seen with water" year, never earlier than 1984. It leaves most small farm reservoirs without a year: 239 of the 320 under 100 cells. If it comes back, the rule should take the dam's largest reservoir and keep years after 1985 only when the reservoir is at least 100 cells, or show them as "first seen".
+
+The download is the slow part. The window is one 10° tile a year, 489,833,922 bytes for 38 years (about 13 MB a tile). It took 2 hours 6 minutes, about 65 KB a second from the JRC server with retries; the counting took under a minute a year at a peak of 1.6 GB of memory.
+
+A global read would need the about 350 tiles that hold dams for each of 38 years, about 13,000 tiles and 170 GB. At this rate that is about 700 tile-hours, so several days even with 8 downloads at once, if the JRC server allows it. Earth Engine holds the same data (`JRC/GSW1_4/YearlyHistory`) and could count the cells per reservoir without a download, but it needs a project with Earth Engine enabled. On 14 December 2026 the user deferred Global Surface Water: it would add 3 years after 2016 in the Kruger window, where the timeline would change, and the JRC download is slow. Costs for either route are in `cookbook/README.md`.
+
+## What each source adds
+
+Dams with a year, adding the sources in turn (a dam's largest reservoir for Global Surface Water):
+
+| | South Africa blocks, 26,642 dams | Kruger window, 444 dams |
+|---|---|---|
+| Global Dam Watch and OpenStreetMap, before this parcel | 782 (2.9%), and 140 "built before" | 22 (5.0%), and 2 "built before" |
+| + Wikidata | 823 | 25 |
+| + Wikipedia list | 824 | 25 |
+| + South Africa register | 1,148 (4.3%) | 39 (8.8%) |
+| + Global Surface Water | not read | 166 (37%). It dates 156 dams, 127 of them new: 64 before 1986, 89 in 1986–2015, 3 in 2016–2021 |
+
+An undated dam shows in every year of the 2016–2025 timeline, as a dam built before 2016 does. So on the map a year changes something only when it is after 2016, and Global Surface Water stops at 2021. Its pre-2016 years serve the card and later pressure trends.
+
+## Table size
+
+A `dams` row is kept for a dam with a name, a year or Global Dam Watch data: Kruger 134 of 444 (30%), Orange 57 of 490 (12%), Laos 56 of 1,858 (3%), South Africa blocks 3,132 of 26,642 (12%). The v3 archive holds about 1.56 million dam and reservoir shapes, or about 1.1 million dams at the South Africa ratio of 0.73 dams a shape. With every Global Dam Watch dam (41,145), the named OpenStreetMap dams (5% in the South Africa blocks) and the 3,551 Wikidata names, the table holds about 100,000 rows (60,000–200,000), about 50 MB with its indexes at about 0.5 KB a row. A row for every dam would be about 1.1 million rows, about 300 MB.

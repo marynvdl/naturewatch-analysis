@@ -1,0 +1,89 @@
+# Hand-edited catalog for the dam records of the Dam Years parcel (task 01, sample, in naturewatch-app).
+# DRAFT until task 02 builds it. The rules are the task 01 proposals as the user chose them on 14 December 2026.
+# One record per dam, reservoir first, with its year, the year's source and the barrier class. Task 02 builds the
+# records globally, loads them into the Supabase `dams` table and writes the slim v4 tiles. dams/README.md holds the
+# counts, the hand checks and the renders; dams/*.py read nothing from this file yet.
+id: dam-records-v1
+title: Dam records, years and barriers, from dams-2026-10-v3 and free year sources
+status: draft
+from: dams-2026-10-v3
+sources:
+  gdw:
+    name: Global Dam Watch database v1.0
+    licence: CC-BY-4.0
+    attribution: Global Dam Watch v1.0, Lehner et al. 2024 (doi:10.1038/s41597-024-03752-9)
+    # YEAR_DAM, else PRE_YEAR as "before" a year. DAM_TYPE, INSTREAM and DOR_PC for the barrier.
+  osm:
+    name: OpenStreetMap through Overture release 2026-10-21.0
+    licence: ODbL-1.0
+    attribution: © OpenStreetMap contributors, Overture Maps Foundation
+    # start_date, name, operator, and the wikidata tag of a wall.
+  wikidata:
+    name: Wikidata, dams (Q12323) and reservoirs (Q131681) with a coordinate
+    licence: CC0-1.0
+    endpoint: https://qlever.dev/api/wikidata
+    fetched: 2026-12-12
+    # The year is the official opening (P1619), else the service entry (P729), else the inception (P571).
+  wikipedia:
+    name: English Wikipedia lists of dams
+    licence: CC-BY-SA-4.0
+    left_out: the South Africa list adds one year beyond Wikidata  # the user's choice, 14 December 2026
+  register_za:
+    name: Department of Water and Sanitation, List of Registered Dams, July 2025
+    url: https://www.dws.gov.za/DSO/Publications.aspx
+    file: List of Registered Dams Jul2025.xlsx  # downloaded by hand; the site refuses automated requests
+    # No positions: matched by a name unique among the named dams inside South Africa, else by name and river.
+  register_us:
+    name: US Army Corps of Engineers, National Inventory of Dams
+    url: https://nid.sec.usace.army.mil/api/nation/csv
+    licence: public domain (US government work)
+    # Year Completed. Matched by position: the nearest register dam within register_km.
+  register_no:
+    name: NVE, dams and reservoirs (VassdragsreguleringVannkraft layers 5 and 9)
+    url: https://gis3.nve.no/map/rest/services/Mapservices/VassdragsreguleringVannkraft/MapServer
+    licence: NLOD-1.0
+    attribution: Norges vassdrags- og energidirektorat (NVE)
+    # idriftsattAar, the year in service. Matched by position.
+  gsw:
+    # Deferred by the user on 14 December 2026: few years after 2016, and the JRC download is slow.
+    deferred: true
+    name: JRC Global Surface Water, yearly classification 1984-2021
+    url: https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GSWE/YearlyClassification/
+    licence: CC-BY-4.0
+    attribution: © European Union, 1995-2021, Pekel et al. 2016 (doi:10.1038/nature20584)
+dam_id:
+  # gdw:<GDW_ID>; else osm:<reservoir osm_id>; else osm:<wall osm_id>. A wall takes the id of the largest reservoir it
+  # touches (within touch_deg), else its matched Global Dam Watch dam. An OpenStreetMap reservoir touched by a wall
+  # matched to a Global Dam Watch dam takes that dam's id.
+  touch_deg: 0.0001
+point:
+  # One per dam: the largest reservoir's pole of inaccessibility, else the longest wall's middle, else the Global Dam
+  # Watch point. Drawn to the last zoom at which its reservoir is under point_px pixels across (512 px tiles).
+  point_px: 4
+  min_max_zoom: 9
+year:
+  # National registers come before Global Dam Watch: chosen by the user on 12 December 2026, after the South Africa
+  # register dated the first construction where GRanD often dates a raising (Buffelspoort 1937 against 1979).
+  order: [edit, register_za, register_us, register_no, gdw, osm, wikidata]
+  match:
+    name_km: 5.0
+    near_km: 0.5
+    name_ratio: 0.85
+    register_km: 1.0
+  gsw:
+    water_share: 0.25
+    nodata_share: 0.5
+barrier:
+  values: [full, partial, offstream, unknown]
+  # Weirs count as partial barriers: chosen by the user on 14 December 2026. An OpenStreetMap weir stays in the water
+  # works layer with its own small card, and its barrier is partial.
+  rule: |
+    partial: Global Dam Watch Lock or Low Permeable Dam (GROD); every OpenStreetMap weir in works.
+    offstream: Global Dam Watch Offstream.
+    full: Global Dam Watch Dam or Lake Control Dam instream; an OpenStreetMap dam with a wall; an OpenStreetMap
+      reservoir without a wall that meets a stream or river line.
+    unknown: the rest.
+card:
+  # Chosen by the user on 14 December 2026.
+  fields: [name, other_names, river, country, year, year_source, year_url, barrier, height_m, capacity_mcm,
+             power_mw, main_use, operator, owner, wikipedia]
