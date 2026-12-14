@@ -10,7 +10,7 @@ water/batch.py's and roads/batch.py's.
                                                             then upload dams.parquet, index.parquet and summary.json
   python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v4 from the block shapes and the index
 
-Records job, one task per run of blocks (spot e2-standard-4). Each block reads its v3 water seed and its own and its
+Records job, one task per run of blocks (spot e2-standard-4, on the places Tippecanoe image for pmtiles). Each block reads its v3 water seed and its own and its
 neighbours' Energy dams, writes the v3 dam and works rows (water/tiles.py), then dams/records.py with the Overture
 stream lines of the block. It writes dams.parquet, matches.parquet and <block>.json to the records path, and
 shapes.parquet and works.parquet to the scratch prefix for the tiles job. A rerun skips blocks with a record.
@@ -332,8 +332,8 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
     script = shards.bootstrap(prefix, wheel.name, code, plan_name) + command
     tasks = 1 if kind == "tiles" else len(plan["groups"])
     config = shards.job_spec(SHAPES[kind], script, tasks, rb.TASKS, gcs.BATCH_ENV)
-    if kind == "tiles":
-        config["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["imageUri"] = rb.VECTOR_IMAGE
+    # Both jobs on the places Tippecanoe image: the records job imports water/tiles.py, which needs pmtiles.
+    config["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["imageUri"] = rb.VECTOR_IMAGE
     copies = {}
     for relative in RECIPE_COPIES:
         source = ROOT / Path(relative).with_suffix(".yaml")

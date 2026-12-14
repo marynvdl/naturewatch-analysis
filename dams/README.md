@@ -252,7 +252,9 @@ Their merge holds 934 dams and 194 table rows. Loaded into the local stack, it p
 
 **Records pilot.** Approved with the task file: the six South Africa blocks of the task 01 sample in one task on spot `e2-standard-4`. Submitted on 14 December 2026 at 14:03 UTC as `dams-2026-10-records-pilot-30s-010e-and-5-202612141400`. It writes to `gs://nature-watch-bucket/scratch/dams/pilot/records/blocks/` and `gs://nature-watch-bucket/scratch/dams/pilot/blocks/`.
 
+It failed in 9 s, before it read any data: `water/tiles.py` imports `tiles/pyramid.py`, which needs `pmtiles`, and the GDAL image has no `pmtiles`. Both jobs now run on the places Tippecanoe image. Resubmitted at 14:43 UTC as `dams-2026-10-records-pilot-30s-010e-and-5-202612141443`.
+
 ```
-gcloud batch jobs describe dams-2026-10-records-pilot-30s-010e-and-5-202612141400 --location=europe-west1 --project=nature-watch-387210
-gcloud batch jobs delete dams-2026-10-records-pilot-30s-010e-and-5-202612141400 --location=europe-west1 --project=nature-watch-387210   # cancel
+gcloud batch jobs describe dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
