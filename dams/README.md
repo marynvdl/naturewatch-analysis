@@ -297,3 +297,26 @@ gcloud batch jobs delete dams-2026-10-records-202612150739 --location=europe-wes
 ```
 
 **Hosted table.** `supabase db push --linked` applied `20261214120000_dams.sql` on 15 December 2026 after a dry run that listed only it. The hosted `dams` table is empty, with its five sources; anon can read it and cannot insert.
+
+The records job succeeded: 20 tasks in 21 min 32 s, 2.07 task-hours of block work and fetch, peak 5.3 GB. The slowest block, `50N_020E`, took 493 s. It read 24,715,932 streams; 99,602 dams have a wall that crosses one.
+
+**Merge, all blocks.** `python dams/batch.py merge` on the laptop: 39 minutes, 163 s of it the merge and the rest the block downloads, one file at a time. 290 of the 342 blocks hold dams.
+
+| | All blocks |
+| --- | --- |
+| Dams | 1,340,798 (80 in two or more blocks) |
+| Rows for the table | 257,249, 5,712,555 bytes |
+| Barrier full / partial / offstream / unknown | 363,292 / 2,038 / 9,379 / 966,089 |
+| Dams with `since` / `before_year` | 67,327 / 2,369 |
+| `since` by source | US 48,937, Global Dam Watch 10,966, Wikidata 4,122, Norway 1,574, OpenStreetMap 1,111, South Africa 617 |
+| `since` after 2016 | 484 |
+| Points by last zoom 9 / 10 / 11 / 12 / 13 | 134,315 / 157,267 / 275,252 / 257,388 / 516,576 |
+
+**Hosted load, 15 December 2026.** `dams/load.py load` put 257,249 rows in the hosted table in 78 s. `check` passed: the rows, years by source and barrier classes match the file, the table is 49,332,224 bytes, anon reads a row with its source title and cannot insert. The estimate was about 130,000 rows and 40–60 MB.
+
+**Tiles, all blocks.** Submitted at 08:55 UTC as `dams-2026-10-tiles-202612150853`: 1 task, 342 blocks, spot `e2-standard-8`. It writes `gs://nature-watch-tiles/water/2026-10/v4/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
