@@ -286,3 +286,5 @@ It failed in 13 s: `import tiles` in the job found the repo's `tiles/` folder, n
 gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+It succeeded: 31 s on the machine, 16:57 UTC. 16,047,241 bytes, zooms 2–13. Features: 35,907 in `dams` (26,644 points and the walls from zoom 10), 25,115 reservoirs, 26,518 works. The feature read took 6.5 s, Tippecanoe 9.5 s, peak 0.34 GB. The largest tile is 126,256 bytes at zoom 8 and under 5 KB at zoom 13. Kruger renders from the archive are `data/dams/renders/tiles-water-z7.png`, `-z10.png` and `-z13.png`: the undated dams are blue and the dated ones orange.
