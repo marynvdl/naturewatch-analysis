@@ -288,3 +288,12 @@ gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141653 --location=europe
 ```
 
 It succeeded: 31 s on the machine, 16:57 UTC. 16,047,241 bytes, zooms 2–13. Features: 35,907 in `dams` (26,644 points and the walls from zoom 10), 25,115 reservoirs, 26,518 works. The feature read took 6.5 s, Tippecanoe 9.5 s, peak 0.34 GB. The largest tile is 126,256 bytes at zoom 8 and under 5 KB at zoom 13. Kruger renders from the archive are `data/dams/renders/tiles-water-z7.png`, `-z10.png` and `-z13.png`: the undated dams are blue and the dated ones orange.
+
+**Records, all blocks.** Approved by the user on 15 December 2026 with the revised cost. Submitted at 07:41 UTC as `dams-2026-10-records-202612150739`: 20 tasks, 342 blocks (5–23 a task), spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/dams/records/2026-10/v1/blocks/` and the block shapes to `gs://nature-watch-bucket/scratch/dams/blocks/`.
+
+```
+gcloud batch jobs describe dams-2026-10-records-202612150739 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-202612150739 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Hosted table.** `supabase db push --linked` applied `20261214120000_dams.sql` on 15 December 2026 after a dry run that listed only it. The hosted `dams` table is empty, with its five sources; anon can read it and cannot insert.
