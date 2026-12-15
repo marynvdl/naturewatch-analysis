@@ -332,3 +332,12 @@ It succeeded: 16 min 44 s, 868,254,955 bytes, zooms 2–13, peak 1.3 GB. The fea
 | 8 | 1,340,798 | 1,340,798 | 41,145 |
 
 In the Kruger tile, zoom 7 also lost 20 of 481 reservoirs and 56 of 839 works lines; zooms 8–13 match the pilot. The densest zoom 7 tile (72/40) would hold 60,803 dots.
+
+The archive's `strategies` metadata confirms that zoom 7 is the only zoom that dropped features: 1,428,519 of them, from a tile that would have been 828,854 bytes.
+
+**Tiles v5.** The user approved a rebuild with the small OpenStreetMap dots from zoom 8 (`osm_dot_min_zoom`), and deleting v4 once v5 passes. It has a new path because v4 is served with a one-year cache. Submitted at 13:20 UTC on 15 December 2026 as `dams-2026-10-tiles-202612151318`: 1 task, 342 blocks, spot `e2-standard-8`. It writes `gs://nature-watch-tiles/water/2026-10/v5/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
