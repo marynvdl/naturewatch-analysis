@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The dam records and the v4 Water tiles as Batch jobs in europe-west1 (Dam Years task 02). The helpers are
+"""The dam records and the v5 Water tiles as Batch jobs in europe-west1 (Dam Years task 02). The helpers are
 water/batch.py's and roads/batch.py's.
 
   python dams/sources.py prepare --upload                  the prepared year sources, which the records job reads
@@ -8,7 +8,7 @@ water/batch.py's and roads/batch.py's.
   python dams/batch.py records [--pilot]                    totals from the block records written so far
   python dams/batch.py merge [--pilot]                      on this computer: dams/merge.py over the block records,
                                                             then upload dams.parquet, index.parquet and summary.json
-  python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v4 from the block shapes and the index
+  python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v5 from the block shapes and the index
 
 Records job, one task per run of blocks (spot e2-standard-4, on the places Tippecanoe image for pmtiles). Each block reads its v3 water seed and its own and its
 neighbours' Energy dams, writes the v3 dam and works rows (water/tiles.py), then dams/records.py with the Overture

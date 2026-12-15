@@ -8,7 +8,7 @@
       The proposed map look at a map zoom (512 px tiles, as the app): reservoirs filled in the layer blue, walls from
       zoom 10, and each dam's point while its point_max_zoom reaches the zoom. Written to data/dams/renders/.
   python dams/render.py tiles data/dams/tiles/water-kruger.pmtiles --bbox W S E N --zoom 10 [--no-imagery]
-      The same look drawn from a v4 archive (task 02): each tile at the zoom read with tippecanoe-decode. Undated
+      The same look drawn from a v4 or v5 archive (task 02): each tile at the zoom read with tippecanoe-decode. Undated
       dams in the layer blue, dated ones orange, works grey. Written to data/dams/renders/tiles-<archive>-z<zoom>.png.
 """
 from __future__ import annotations

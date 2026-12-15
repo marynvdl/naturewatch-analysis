@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The slim v4 Water tiles (Dam Years task 02): one point per dam, reservoirs and walls with only the dam_id and what
+"""The slim v5 Water tiles (Dam Years task 02): one point per dam, reservoirs and walls with only the dam_id and what
 the map filters on, and the water works as in v3. A click reads the rest from the Supabase `dams` table.
 
   python dams/tiles.py kruger      from data/dams/records/kruger/ and data/dams/merged/windows/, to data/dams/tiles/

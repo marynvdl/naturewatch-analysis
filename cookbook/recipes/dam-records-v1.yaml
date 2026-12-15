@@ -1,12 +1,12 @@
 # Hand-edited catalog for the dam records of the Dam Years parcel (naturewatch-app docs/parcels/dam-years.md).
 # Task 01 sampled the rules, chosen by the user on 14 December 2026; task 02 builds them globally (dams/batch.py),
-# loads the rows into the Supabase `dams` table (dams/load.py) and writes the slim v4 Water tiles.
+# loads the rows into the Supabase `dams` table (dams/load.py) and writes the slim v5 Water tiles.
 # One record per dam, reservoir first, with its year, the year's source and the barrier class. dams/README.md holds the
 # counts, the hand checks and the renders.
 id: dam-records-v1
 title: Dam records, years and barriers, from dams-2026-10-v3 and free year sources
 from: dams-2026-10-v3
-with: water-works-2026-10-v1  # its rows go into the v4 archive unchanged, a weir with barrier partial
+with: water-works-2026-10-v1  # its rows go into the v5 archive unchanged, a weir with barrier partial
 inputs:
   # The dams-2026-10-v3 seeds (water, infrastructure, Global Dam Watch) and these:
   streams: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=base/type=water/  # stream and river lines, read per block for the barrier
@@ -106,8 +106,9 @@ card:
              power_mw, main_use, operator, owner, wikipedia]
   # A row is kept for a dam with a name, a year or Global Dam Watch data.
 tiles:
-  # Version 4 of the Water archive. Version 3 stays published until the catalog moves (Dam Years task 03).
-  path: gs://nature-watch-tiles/water/2026-10/v4/water.pmtiles
+  # Version 5 of the Water archive. Version 4 had the small dots from zoom 7, where Tippecanoe dropped 46% of them to
+  # stay under its tile size limit (dams/README.md). Version 3 stays published until the catalog moves (Dam Years task 03).
+  path: gs://nature-watch-tiles/water/2026-10/v5/water.pmtiles
   scheme: pmtiles
   format: mvt
   min_zoom: 2
@@ -116,7 +117,7 @@ tiles:
     # One point per dam, from min_zoom for a Global Dam Watch dam and from osm_dot_min_zoom for the rest, to its
     # point_max_zoom. Walls from wall_min_zoom. Points and walls carry dam_id, since, barrier and named; a point also
     # area_km2; a wall without a row also kind and source.
-    dams: {osm_dot_min_zoom: 7, wall_min_zoom: 10}
+    dams: {osm_dot_min_zoom: 8, wall_min_zoom: 10}
     # Every zoom, with dam_id, since, barrier, named and the reservoir's area_km2.
     reservoirs: {}
     # As water-works-2026-10-v1's tiles: kind, then the card. A weir also carries barrier partial.

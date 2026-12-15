@@ -1,4 +1,4 @@
-"""Task 02: the block records, the merge and the v4 tile features on fixtures, without network.
+"""Task 02: the block records, the merge and the v5 tile features on fixtures, without network.
 
 Run: python -m pytest dams   (in its own session: energy/, water/ and mines/ each have a rules.py)
 """
