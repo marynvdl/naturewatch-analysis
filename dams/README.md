@@ -320,3 +320,15 @@ The records job succeeded: 20 tasks in 21 min 32 s, 2.07 task-hours of block wor
 gcloud batch jobs describe dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+It succeeded: 16 min 44 s, 868,254,955 bytes, zooms 2–13, peak 1.3 GB. The feature read took 295 s and Tippecanoe 669 s. Features: 1,612,599 in `dams` (1,340,798 points and the walls), 1,242,558 reservoirs, 2,463,058 works. The public Range request returns 206 with the immutable cache header.
+
+**Zoom 7 is incomplete.** The largest zoom 7 tile reached 497,037 bytes, and `--drop-densest-as-needed` dropped dots across the whole zoom to stay under 500 KB. The pilot was too small to show it. Distinct dams with a point, counted with `tippecanoe-decode`:
+
+| Zoom | Dams with a point | Expected | Global Dam Watch dams among them |
+| --- | --- | --- | --- |
+| 6 | 41,145 | 41,145 | 41,145 |
+| 7 | 730,863 | 1,340,798 | 35,436 of 41,145 |
+| 8 | 1,340,798 | 1,340,798 | 41,145 |
+
+In the Kruger tile, zoom 7 also lost 20 of 481 reservoirs and 56 of 839 works lines; zooms 8–13 match the pilot. The densest zoom 7 tile (72/40) would hold 60,803 dots.

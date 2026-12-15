@@ -276,3 +276,13 @@ The six South Africa blocks hold 26,644 dams, 2.4% of the world's. The records p
 | Tiles v4 | the pilot's 16 s of read and Tippecanoe × 41, with the low zooms dropping more | one spot `e2-standard-8`, 15–40 minutes | about $0.04–0.10 | 0.5–1.5 GB, against 1.5–4 GB before | about $0.01–0.03 |
 
 One-off compute for task 02 is now about $0.11–0.28, against $0.12–0.31 before. Global Surface Water, if it comes back from Deferred, is about $3–8 through the JRC tiles, or nothing through Earth Engine once a project is registered.
+
+### Actual cost, 15 December 2026
+
+From machine time at the rates of the Water runs, not from the bill.
+
+| Step | Machine time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- |
+| Records | 2.07 task-hours of work on spot `e2-standard-4`, plus start-up | about $0.15 | 80,709,912 bytes | under $0.01 |
+| Load | the laptop | $0 | 49,332,224 bytes in the database | no change to the plan |
+| Tiles v4 | 0.28 hours on one spot `e2-standard-8` | about $0.04 | 868,254,955 bytes | about $0.02 |
