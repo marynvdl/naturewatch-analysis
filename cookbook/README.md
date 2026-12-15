@@ -241,7 +241,7 @@ How the ranges were made:
 
 One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
 
-## dam-records-v1 (draft)
+## dam-records-v1
 
 `recipes/dam-records-v1.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
 
@@ -285,4 +285,7 @@ From machine time at the rates of the Water runs, not from the bill.
 | --- | --- | --- | --- | --- |
 | Records | 2.07 task-hours of work on spot `e2-standard-4`, plus start-up | about $0.15 | 80,709,912 bytes | under $0.01 |
 | Load | the laptop | $0 | 49,332,224 bytes in the database | no change to the plan |
-| Tiles v4 | 0.28 hours on one spot `e2-standard-8` | about $0.04 | 868,254,955 bytes | about $0.02 |
+| Tiles v4, deleted the same day | 0.28 hours on one spot `e2-standard-8` | about $0.04 | none | $0 |
+| Tiles v5 | 0.29 hours on one spot `e2-standard-8` | about $0.04 | 859,020,710 bytes | about $0.02 |
+
+With the pilots, one-off compute for task 02 was about $0.24.

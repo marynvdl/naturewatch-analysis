@@ -341,3 +341,7 @@ The archive's `strategies` metadata confirms that zoom 7 is the only zoom that d
 gcloud batch jobs describe dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+It succeeded: 17 min 38 s, 859,020,710 bytes, zooms 2–13, the same feature counts as v4, peak 1.3 GB. `strategies` shows no dropped features at any zoom, and the largest zoom 7 tile is 136,167 bytes. Distinct dams with a point: 41,145 at zoom 6, 41,145 at zoom 7 (every Global Dam Watch dam) and 1,340,798 at zoom 8. The Kruger renders `tiles-water-v5-z10.png` and `-z13.png` are identical to v4's; zoom 7 shows the Global Dam Watch dots and the reservoirs. The Range check passed.
+
+On 15 December 2026 v4 and `gs://nature-watch-bucket/scratch/dams/` were deleted, and no Batch job was left running. The scratch held the block shapes, so a later tiles build must first run the records job again (about $0.15).
