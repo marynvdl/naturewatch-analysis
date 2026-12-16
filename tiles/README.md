@@ -712,3 +712,22 @@ Approved by the user on 16 December 2026 with the cost above. Every Batch job he
 | Left over | no virtual machine. The seed and the shards are deleted |
 
 2015 and 2024 were rendered side by side at zooms 8 and 11. Mato Grosso gains whole fields at the frontier. Near Al Jawf, pivots are lost in the old block and gained to the east. Iowa hardly changes, apart from losses around Des Moines. Southern Ukraine and the Gonarezhou area change little. No seams or shifted tiles were seen.
+
+### Run, 2016–2023
+
+Approved by the user on 16 December 2026, after seeing 2015. Each stage is eight jobs side by side, one machine each. Status and cancel commands are as for 2015.
+
+- **Transfers** `transferJobs/cropland-<year>-v4-seed`, all succeeded with 223 files each. The manifests are stored.
+
+| Year | Operation `transferOperations/transferJobs-cropland-<year>-v4-seed-…` | Bytes |
+| --- | --- | ---: |
+| 2016 | `5888207172291410496` | 5,126,583,683 |
+| 2017 | `9842110272261154053` | 5,126,841,327 |
+| 2018 | `17774081072479653266` | 5,133,008,367 |
+| 2019 | `9346369088342515791` | 5,144,285,003 |
+| 2020 | `1568942717001466898` | 5,155,804,396 |
+| 2021 | `1892310608026292659` | 5,170,493,586 |
+| 2022 | `10027548698380022221` | 5,187,156,070 |
+| 2023 | `7495507144439478127` | 5,196,285,646 |
+
+- **Sprouts** `sprout-cropland-<year>-v4`, 223 tasks each, one at a time, spot `e2-standard-2`. Output: `gs://nature-watch-bucket/sprouts/cropland/<year>/v2/tiles/`.
