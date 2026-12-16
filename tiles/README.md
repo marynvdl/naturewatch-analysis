@@ -693,3 +693,6 @@ Approved by the user on 16 December 2026 with the cost above. Every Batch job he
   - output: `gs://nature-watch-scratch-west1/seeds/cropland/glad/2015/v1/`
   - result: 223 files, 5,131,565,335 bytes, in 61 s. The manifest is stored beside the sprout.
 - **Sprout** `sprout-cropland-2015-v4`, 223 tasks, 8 at a time, spot `e2-standard-2`, submitted 14:37 UTC. Output: `gs://nature-watch-bucket/sprouts/cropland/2015/v2/tiles/`.
+  - result: 223 of 223 succeeded in 1,407 s wall, 8,614 s of task time, peak 751,128,576 bytes. 2,433,124,797 bytes of COGs.
+  - cropland: 20,078,204,354 pixels, against 21,201,016,603 in 2024 (+5.6% over the nine years). 11 tiles grew by more than 20%: the southern Amazon and Cerrado, Angola, the Congo basin, West Africa and `20N_020E`. None shrank by that much.
+- **Shards** `tiles-cropland-2015-v4-shards`, 302 tasks, 8 at a time, spot `e2-standard-2`, after a copy of the sprout to the temporary bucket. Output: `gs://nature-watch-scratch-west1/tiles/cropland-2015-v4/`.
