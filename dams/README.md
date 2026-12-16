@@ -373,3 +373,9 @@ Against v1 in the same blocks, 49,335 years are the same, 677 changed, 2,696 wer
 gcloud batch jobs describe dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210
 gcloud batch jobs delete dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210   # cancel
 ```
+
+It succeeded in 18 min 37 s. The merge (`merge`, 5 min 24 s on the laptop, with one download call for every block) gave the same 1,340,798 dams and 254,850 rows. 72,008 dams have `since`, against 67,327: US 53,871, Global Dam Watch 10,999, Wikidata 3,926, Norway 1,483, OpenStreetMap 1,109, South Africa 598 and 22 checked by hand. 479 are after 2016. Every source passes `compare`: US heights 3 of 3,858 and capacities 26 of 3,935, South Africa 0, Norway 1 of 135.
+
+**Hosted load.** 254,850 rows in 75 s, and `check` passed. The table reads 98,910,208 bytes until the space of the replaced rows is used again; v1 alone was 49 MB.
+
+**Tiles v6.** `dams-2026-10-tiles-202612160910`, one spot `e2-standard-8`, 16 min 58 s, 859,051,528 bytes at `gs://nature-watch-tiles/water/2026-10/v6/water.pmtiles`. No zoom dropped a feature. 41,145 dams have a point at zooms 6 and 7, and 1,340,798 at zoom 8. v5 stays until no deployed app reads it. The scratch was deleted; the block shapes are with the records, so a later tiles build needs only the merge and the tiles job.

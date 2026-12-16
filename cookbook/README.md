@@ -299,3 +299,5 @@ The pilot cost about $0.035 (29.6 minutes on a spot `e2-standard-4`). The full r
 | Records v2, with the block shapes kept | about 2.1 task-hours on spot `e2-standard-4` | about $0.15 | about $0.02 |
 | Load | the laptop | $0 | no change to the plan |
 | Tiles v6 | about 0.3 hours on one spot `e2-standard-8` | about $0.04 | about $0.02 |
+
+Actual, 16 December 2026, from machine time at the rates above: records v2 about $0.15 (`992727530` bytes kept, about $0.02 a month), tiles v6 about $0.04 (859,051,528 bytes, about $0.02 a month), the pilot about $0.035.
