@@ -606,3 +606,61 @@ python tiles/v3_check.py serve --lan                          # check.html and c
 ```
 
 The pages run on `http://localhost:5173` because the tile bucket's CORS allows that origin, so the live v2 archive can be the control. On a phone the address is the laptop's LAN address; the live archive is left out there, and the local v2 copy (byte-identical) is the control. `compare.html` shows every archive side by side with the app's paint and globe, with Standard monochrome, light, satellite and dark basemaps; `?single=1` is one map with a picker, for a phone. Results go to `data/tiles/v3/results.jsonl`.
+
+## Version 4: approved corrections cleared (Crop Years task 01)
+
+Version 4 is version 3 with cropland cleared inside the approved `cropland` corrections. `tiles/corrections.py` writes the snapshot and applies it. The recipe `cookbook/recipes/cropland-2024-v4.yaml` names the snapshot and its SHA-256.
+
+- **Mask.** A shard copies its sprout tiles, as before, and clears class 1 to 0 in its local copies where the pixel centre is inside a correction for the recipe's year. Nodata is kept. The stored sprout is never written. An approved `add` or `reclassify` stops the build.
+- **Shard digest.** It covers only the corrections that touch the shard, and leaves out the recipe id, so a later version keeps every shard that no new correction touches.
+- **State.** The merge keeps each shard's record and its unquantised zoom 5 tile at `tiles.state_path`, for corrections updates.
+- **Comparison.** `--compare-with` makes the merge compare the new archive with an earlier one. It does not publish if a tile from zoom 5 up changed without a correction, if tile ids differ, or if cropland is left well inside a correction at zoom 11.
+
+```bash
+python tiles/corrections.py snapshot --linked --dest data/corrections/cropland/<date>/corrections.geojson
+python tiles/global_cropland.py plan   --recipe cookbook/recipes/cropland-2024-v4.yaml
+python tiles/global_cropland.py submit --recipe cookbook/recipes/cropland-2024-v4.yaml --scratch <prefix> --sources <prefix> [--pilot N] [--approved]
+python tiles/global_cropland.py submit --recipe cookbook/recipes/cropland-2024-v4.yaml --scratch <prefix> --merge \
+  --compare-with gs://nature-watch-tiles/cropland/2024/v3/cropland.pmtiles [--approved]
+```
+
+### Local sample, 16 December 2026
+
+Gonarezhou, 31.3–32.8° E, 20.8–22.4° S, built as version 3 and version 4 on the laptop, 19 seconds each. 26 corrections lie in the window. 44 of 145 tiles changed, and every one from zoom 5 up touches a correction. Cells well inside a correction at zoom 11: 8,152 showed cropland before and 0 after.
+
+### Expected cost, written 16 December 2026 before the run
+
+The snapshot holds 103 corrections, which touch 12 of the 302 shards.
+
+| | |
+| --- | ---: |
+| Shards: about 20 machine-hours of spot `e2-standard-2` at $0.03–0.04, with disk | $0.70–0.95 |
+| Merge and comparison: one spot `e2-standard-4`, under 30 minutes | under $0.05 |
+| Transfers at $0.02 per GiB: the sprout to `europe-west1` (2.4 GiB), v3 read for the comparison (3.2 GiB), v4 published (3.2 GiB) | about $0.18 |
+| **Total** | **about $0.95–1.20**, ceiling $2.50 |
+
+Storage of v4 is about $0.07 a month until v3 is deleted.
+
+### Run, 16 December 2026
+
+Approved by the user on 16 December 2026 with the cost above. Scratch is `gs://nature-watch-scratch-west1/tiles/cropland-2024-v4/`, in a private `europe-west1` bucket with deletion after 14 days and no soft delete. It also holds a copy of the sprout tiles. Crop Years task 02 removes the bucket.
+
+- **Pilot** `tiles-cropland-2024-v4-shards-pilot131`, shard `5-18-17` (35 corrections): succeeded, 391 s, peak 673,329,152 bytes, 5,461 tiles, 54,704,891 bytes, 22,274 source pixels cleared. Against the live version 3, 58 tiles changed, all of them under a correction, and no cell gained cropland. The root tile is 530,833 bytes compressed.
+- **Shards** `tiles-cropland-2024-v4-shards`, 302 tasks, 8 at a time, spot `e2-standard-2`. The pilot shard is skipped.
+  - status: `gcloud batch jobs describe tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
+  - cancel: `gcloud batch jobs delete tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
+- **Merge** `tiles-cropland-2024-v4-merge`, one spot `e2-standard-4`, after every shard succeeded.
+
+| | Result |
+| --- | --- |
+| Archive | `gs://nature-watch-tiles/cropland/2024/v4/cropland.pmtiles`, 3,462,633,486 bytes (3.22 GiB), zooms 0–11 |
+| Tiles | 1,275,734 (1,275,593 in shards, 141 upper-zoom), 413,097 distinct bodies. The same tile ids as version 3 |
+| Shard job | 302 of 302 succeeded, 7,769 s wall (2 h 9 min), 16.3 task-hours, slowest shard 481 s, peak 675,725,312 bytes |
+| Merge job | succeeded, 551 s, peak 8,418,332,672 bytes with the comparison, of 12 GiB requested |
+| Against version 3 | 216 tiles differ, 199 of them from zoom 5 up, and each of those touches a correction. The other 17 are at zooms 1–4 |
+| Inside corrections | 211,214 cells well inside a correction showed cropland at zoom 11 in version 3, and 0 in version 4 |
+| Sprout sample | 16 zoom 8 roots, 4 on corrections, 1,188 tiles byte-identical |
+| Range request | 206, `Cache-Control: public, max-age=31536000, immutable` |
+| Kept for updates | `gs://nature-watch-bucket/tiles/cropland/2024/v4/`: 302 shard records and 302 root tiles, 40,767,563 bytes of root tiles |
+| Cost | about $0.80–1.00 at list prices: 17.5 machine-hours of `e2-standard-2` with disk, 0.15 of `e2-standard-4`, and about 9 GiB of transfers at $0.02. Not yet checked against the bill (Crop Years task 02) |
+| Left over | no virtual machine. The shards, the code and the copy of the sprout are deleted |

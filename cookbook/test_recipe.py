@@ -31,6 +31,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "buildings-2023-v1.yaml",
         "cropland-2024-v2.yaml",
         "cropland-2024-v3.yaml",
+        "cropland-2024-v4.yaml",
         "cropland-2024.yaml",
         "dam-records-v2.yaml",
         "dams-2026-10-v1.yaml",
@@ -138,6 +139,20 @@ def test_the_version_3_recipe_shares_the_seed_and_sprout_and_names_the_share_arc
     assert tiles["path"] == "gs://nature-watch-tiles/cropland/2024/v3/cropland.pmtiles"
     assert (tiles["scheme"], tiles["tile_size"], tiles["min_zoom"], tiles["max_zoom"]) == ("pmtiles", 512, 0, 11)
     assert (tiles["resampling"], tiles["share_steps"], tiles["share_curve"], tiles["solid_zoom"]) == ("share", 7, "sqrt", 11)
+
+
+def test_the_version_4_recipe_is_version_3_with_corrections():
+    loaded = dict(load_recipes())
+    v3, v4 = loaded["cropland-2024-v3.yaml"], loaded["cropland-2024-v4.yaml"]
+    assert v4["id"] == "cropland-2024-v4"
+    for key in ("source", "year", "extent", "grid", "seed", "sprout"):
+        assert v4[key] == v3[key], key
+    tiles = dict(v4["tiles"])
+    assert tiles.pop("path") == "gs://nature-watch-tiles/cropland/2024/v4/cropland.pmtiles"
+    assert tiles.pop("state_path") == "gs://nature-watch-bucket/tiles/cropland/2024/v4/"
+    assert tiles == {key: value for key, value in v3["tiles"].items() if key != "path"}
+    assert v4["corrections"]["path"].startswith("gs://nature-watch-bucket/corrections/cropland/")
+    assert len(v4["corrections"]["sha256"]) == 64
 
 
 def test_the_global_recipe_names_version_2_and_every_source_tile():
