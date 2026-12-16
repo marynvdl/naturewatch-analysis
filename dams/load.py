@@ -11,7 +11,8 @@
 The connection is naturewatch-app's importer's (supabase/import_wdpa.py open_connection), loaded from the app
 checkout beside this repo: DATABASE_URL, the local stack by default, or SUPABASE_ACCESS_TOKEN for a short-lived
 hosted login role. The table and its sources rows come from the app migration 20261214120000_dams.sql. A load runs as
-the owner; anon and authenticated may only read.
+the owner; anon and authenticated may only read. It refuses a file whose edits (edits.csv beside it) are not the
+approved ones now, so an edit approved after the merge is not lost: run the merge again.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+
+import edits  # noqa: E402
 
 APP = Path(os.environ.get("NATUREWATCH_APP", ROOT.parent / "naturewatch-app"))
 DATA = ROOT / "data" / "dams" / "batch"
@@ -122,11 +125,19 @@ def command_compare(path: Path) -> dict:
 def command_load(path: Path) -> dict:
     if failed := disagreement(path, GDW)["failed"]:
         raise SystemExit("not loaded, too many values disagree with Global Dam Watch: " + "; ".join(failed))
+    merged_edits = path.parent / edits.NAME
+    if not merged_edits.exists():
+        raise SystemExit(f"{merged_edits} not found: run the merge again")
+    merged = edits.read(merged_edits)
     rows = file_rows(path)
+    dams = {r[0]: dict(zip(COLUMNS, r)) for r in rows}
     started = time.perf_counter()
     conn = importer().open_connection()
     try:
         with conn.transaction():
+            conn.execute("lock table public.dam_edits in share mode")  # no review while the rows are replaced
+            if wrong := edits.problems(edits.fetch(conn), merged, dams):
+                raise SystemExit("not loaded, the approved edits and the file differ, run the merge again: " + "; ".join(wrong[:20]))
             deleted = conn.execute("delete from public.dams").rowcount
             with conn.cursor().copy(f"copy public.dams ({', '.join(COLUMNS)}) from stdin") as copy:
                 for row in rows:

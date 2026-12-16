@@ -6,8 +6,9 @@ water/batch.py's and roads/batch.py's.
   python dams/batch.py submit records --pilot 30S_030E      print the pilot job, submit nothing; --approved submits it
   python dams/batch.py submit records --approved            every block that stores a Water feature
   python dams/batch.py records [--pilot]                    totals from the block records written so far
-  python dams/batch.py merge [--pilot]                      on this computer: dams/merge.py over the block records,
-                                                            then upload dams.parquet, index.parquet and summary.json
+  python dams/batch.py merge [--pilot]                      on this computer: dams/merge.py over the block records
+                                                            and the app's approved edits (the hosted database, with
+                                                            SUPABASE_ACCESS_TOKEN), then upload the merged files
   python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v6 from the block shapes and the index
 
 Records job, one task per run of blocks (spot e2-standard-4, on the places Tippecanoe image for pmtiles). Each block reads its v3 water seed and its own and its
@@ -249,6 +250,8 @@ def make_plan(kind: str, pilot: str | None) -> dict:
 
 
 def command_merge(pilot: bool) -> None:
+    import edits  # dams/edits.py
+    import load  # dams/load.py
     import merge  # dams/merge.py
 
     found = block_records(pilot)
@@ -267,9 +270,18 @@ def command_merge(pilot: bool) -> None:
     gcs.gcloud(["storage", "rsync", "-r", r"--exclude=.*(shapes|works)\.parquet$|.*\.json$",
                 gcs.gs_join(records_prefix(pilot), "blocks"), str(local / "blocks")])
     out = local / "merged"
-    summary = merge.merge(dirs, out)
+    out.mkdir(parents=True, exist_ok=True)
+    conn = load.importer().open_connection()
+    try:
+        approved = edits.fetch(conn)
+    finally:
+        conn.rollback()
+        conn.close()
+    print(f"{len(approved)} approved edits")
+    edits.write(out / edits.NAME, approved)
+    summary = merge.merge(dirs, out, edits=out / edits.NAME)
     print(json.dumps(summary, indent=1))
-    for name in ("dams.parquet", "index.parquet", "summary.json"):
+    for name in ("dams.parquet", "index.parquet", "summary.json", edits.NAME):
         gcs.upload_with_gcloud(out / name, gcs.gs_join(records_prefix(pilot), name))
 
 

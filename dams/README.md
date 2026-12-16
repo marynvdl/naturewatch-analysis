@@ -348,7 +348,7 @@ On 15 December 2026 v4 and `gs://nature-watch-bucket/scratch/dams/` were deleted
 
 ## Task 03b: record fixes
 
-The rules are in `dams/merge.py` (`choose_registers`, `choose_items`, `tidy`) and `dams/match.py`. The block job now writes every register dam within 1 km of a dam, with its distance to the nearest wall, and the merge chooses. Values checked by hand are in `cookbook/dam-values.csv`. `dams/load.py compare` sets a file's values against Global Dam Watch, and `load` refuses a file where over 1% of a source's heights (3 times apart) or capacities (10 times apart) disagree.
+The rules are in `dams/merge.py` (`choose_registers`, `choose_items`, `tidy`) and `dams/match.py`. The block job now writes every register dam within 1 km of a dam, with its distance to the nearest wall, and the merge chooses. The values checked by hand are now approved edits (Task 04 below). `dams/load.py compare` sets a file's values against Global Dam Watch, and `load` refuses a file where over 1% of a source's heights (3 times apart) or capacities (10 times apart) disagree.
 
 **Pilot, 16 December 2026.** `dams-2026-10-records-pilot-30n-100w-and-26-202612160752`: the 27 blocks of the contiguous United States, Norway and South Africa, 1 task, spot `e2-standard-4`, 29 min 36 s.
 
@@ -379,3 +379,11 @@ It succeeded in 18 min 37 s. The merge (`merge`, 5 min 24 s on the laptop, with 
 **Hosted load.** 254,850 rows in 75 s, and `check` passed. The table reads 98,910,208 bytes until the space of the replaced rows is used again; v1 alone was 49 MB.
 
 **Tiles v6.** `dams-2026-10-tiles-202612160910`, one spot `e2-standard-8`, 16 min 58 s, 859,051,528 bytes at `gs://nature-watch-tiles/water/2026-10/v6/water.pmtiles`. No zoom dropped a feature. 41,145 dams have a point at zooms 6 and 7, and 1,340,798 at zoom 8. v5 stays until no deployed app reads it. The scratch was deleted; the block shapes are with the records, so a later tiles build needs only the merge and the tiles job.
+
+## Task 04: approved dam edits
+
+Admins set a dam's year or barrier in the app (`dam_edits`, naturewatch-app `docs/database/design.md` §4.8). `dams/batch.py merge` reads the approved edits, read-only, into `edits.csv` beside the merged records, and `dams/merge.py` puts them before every source (`dams/edits.py`). The file holds no notes or people. Run the merge and the load with `SUPABASE_ACCESS_TOKEN`, as without it both read the local stack.
+
+`dams/load.py load` stops when the approved edits are no longer those of the file, or when an edited dam is not in the records. Run the merge again, then the tiles job, which reads the same index.
+
+**Check, 16 December 2026.** The merge of the v2 blocks on the laptop (165 s, nothing uploaded) with the 23 first edits gives v2's 254,850 rows and 1,340,798 index rows. Every index row is the same. In the table rows, 98 dams have another name that differs only in its capitals: the merge used to keep either spelling at random, and now keeps the same one on every run.

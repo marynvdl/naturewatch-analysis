@@ -15,7 +15,8 @@ records:
   path: gs://nature-watch-bucket/seeds/dams/records/2026-10/v2/
   # Version 2 (task 03b) chooses the register and Wikidata matches by name and size; version 1 took the nearest shape,
   # so a pond could beat the dam it lies beside. blocks/<block>/{dams,matches,shapes,works}.parquet and <block>.json per block; dams.parquet (the table rows),
-  # index.parquet (every dam: point, point_max_zoom, since, barrier, named) and summary.json from dams/merge.py.
+  # index.parquet (every dam: point, point_max_zoom, since, barrier, named), edits.csv (the approved edits used) and
+  # summary.json from dams/merge.py.
   table: public.dams  # naturewatch-app supabase/migrations/20261214120000_dams.sql
 countries:
   name: Natural Earth 1:10m Admin 0 Countries 5.1.1
@@ -79,7 +80,7 @@ point:
 year:
   # National registers come before Global Dam Watch: chosen by the user on 12 December 2026, after the South Africa
   # register dated the first construction where GRanD often dates a raising (Buffelspoort 1937 against 1979).
-  # The edit comes with task 04; until then cookbook/dam-values.csv holds the values checked by hand. With no year, a Global Dam Watch PRE_YEAR is stored as before_year.
+  # edit is an approved edit in the app's dam_edits table, read by the merge (dams/edits.py). With no year, a Global Dam Watch PRE_YEAR is stored as before_year.
   order: [edit, register_za, register_us, register_no, gdw, osm, wikidata]
   match:
     name_km: 5.0
