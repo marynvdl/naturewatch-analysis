@@ -698,3 +698,17 @@ Approved by the user on 16 December 2026 with the cost above. Every Batch job he
 - **Shards** `tiles-cropland-2015-v4-shards`, 302 tasks, 8 at a time, spot `e2-standard-2`, after a copy of the sprout to the temporary bucket. Output: `gs://nature-watch-scratch-west1/tiles/cropland-2015-v4/`.
   - result: 302 of 302 succeeded in 8,338 s wall (2 h 19 min).
 - **Merge** `tiles-cropland-2015-v4-merge`, one spot `e2-standard-4`. It publishes the archive.
+
+| | 2015 result |
+| --- | --- |
+| Archive | `gs://nature-watch-tiles/cropland/2015/v4/cropland.pmtiles`, 3,240,141,689 bytes, zooms 0–11 |
+| Tiles | 1,275,734, as many as 2024; 382,788 distinct bodies |
+| Shards | 62,407 s of task time, peak 678,125,568 bytes |
+| Merge | 416 s, peak 3,041,320,960 bytes |
+| Sprout sample | 16 zoom 8 roots, 4 on corrections, 1,188 tiles byte-identical |
+| Range request | 206, `Cache-Control: public, max-age=31536000, immutable` |
+| Kept for updates | 302 shard records and 302 root tiles, 38,504,319 bytes of root tiles |
+| Cost | about $0.90–1.10 at list prices: 21.6 machine-hours of `e2-standard-2` with disk, the merge, and about 7.6 GiB of transfers at $0.02. Not yet checked against the bill |
+| Left over | no virtual machine. The seed and the shards are deleted |
+
+2015 and 2024 were rendered side by side at zooms 8 and 11. Mato Grosso gains whole fields at the frontier. Near Al Jawf, pivots are lost in the old block and gained to the east. Iowa hardly changes, apart from losses around Des Moines. Southern Ukraine and the Gonarezhou area change little. No seams or shifted tiles were seen.
