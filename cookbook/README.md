@@ -241,9 +241,9 @@ How the ranges were made:
 
 One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
 
-## dam-records-v1
+## dam-records-v2
 
-`recipes/dam-records-v1.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
+`recipes/dam-records-v2.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
 
 ### Expected cost, written 12 December 2026 before any job
 

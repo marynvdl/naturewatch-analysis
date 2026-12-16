@@ -1,6 +1,6 @@
 # Dams: records, years and barriers
 
-Task 01 of the Dam Years parcel (`../naturewatch-app/docs/parcels/dam-years.md`): the dam model and the free year sources, sampled on the laptop. Nothing is written to a bucket or to Supabase. The draft recipe is `cookbook/recipes/dam-records-v1.yaml`. It reads the v3 dam features of `water/` and changes nothing there.
+Task 01 of the Dam Years parcel (`../naturewatch-app/docs/parcels/dam-years.md`): the dam model and the free year sources, sampled on the laptop. Nothing is written to a bucket or to Supabase. The draft recipe is `cookbook/recipes/dam-records-v2.yaml`. It reads the v3 dam features of `water/` and changes nothing there.
 
 ## Run
 
@@ -205,7 +205,7 @@ A `dams` row is kept for a dam with a name, a year or Global Dam Watch data: Kru
 
 ## Task 02: records, the `dams` table and the v4 tiles
 
-The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v1.yaml`.
+The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v2.yaml`.
 
 ```
 python dams/sources.py prepare --upload                 # the year sources as Parquet, and the countries, to seeds/dams/sources/
