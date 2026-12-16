@@ -366,3 +366,10 @@ v1 is the whole world and the pilot its 27 blocks, which hold nearly all the dam
 Against v1 in the same blocks, 49,335 years are the same, 677 changed, 2,696 were lost and 7,499 gained. A pond and its wall that do not touch are two dams here, and both now take the register dam whose name they share.
 
 **Names.** With OpenStreetMap's name first, 2,907 of 7,828 Global Dam Watch dams named in both would get a different name: 1,448 in another script, and many parts of a dam (Mica: Spillway Sluice Gates). In South Africa 36 would change, mostly to the current name.
+
+**Records v2, all blocks.** Approved by the user on 16 December 2026, with OpenStreetMap's name first in South Africa only. Submitted as `dams-2026-10-records-202612160839`: 20 tasks, 342 blocks, spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/dams/records/2026-10/v2/blocks/`, with the shapes. `20261216120000_checked_dam_years.sql` was applied to the hosted database after a dry run.
+
+```
+gcloud batch jobs describe dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
