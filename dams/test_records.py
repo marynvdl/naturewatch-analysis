@@ -307,3 +307,15 @@ def test_year_from_date():
     assert records.year_from_date("1967-05") == 1967
     assert records.year_from_date("~1960") == 1960
     assert records.year_from_date("C20") is None
+
+
+def test_a_load_is_refused_when_values_belong_to_other_dams(con, tmp_path):
+    import load
+
+    for name, capacity, failed in (("good", 100.0, 0), ("bad", 0.1, 1)):
+        con.execute(f"""COPY (SELECT 'gdw:' || i AS dam_id, 'X' AS name, 'usace-nid' AS year_source, 1950 AS since,
+            30.0 AS height_m, CASE WHEN i < 5 THEN {capacity} ELSE 100.0 END AS capacity_mcm FROM range(100) t(i))
+            TO '{tmp_path / name}.parquet' (FORMAT parquet)""")
+        con.execute(f"""COPY (SELECT i AS GDW_ID, 1950 AS YEAR_DAM, 30.0 AS DAM_HGT_M, 100.0 AS CAP_MCM FROM range(100) t(i))
+            TO '{tmp_path / 'g'}.parquet' (FORMAT parquet)""")
+        assert len(load.disagreement(tmp_path / f"{name}.parquet", tmp_path / "g.parquet")["failed"]) == failed
