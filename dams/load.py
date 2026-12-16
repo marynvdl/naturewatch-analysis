@@ -2,10 +2,11 @@
 """Load the merged dam rows (dams/merge.py dams.parquet) into the Supabase `dams` table. Task 02 of Dam Years.
 
   python dams/load.py counts [--file F]   the file's rows by year source and barrier, and the table's row count
+  python dams/load.py compare [--file F]  the file's years, heights and capacities against Global Dam Watch, and the worst 20
   python dams/load.py load [--file F]     replace every row of the table with the file's, in one transaction
   python dams/load.py check [--file F]    read-only: the table against the file, and what anon can do
 
---file defaults to the full run's data/dams/batch/all/merged/dams.parquet; pass --pilot for the pilot's.
+--file defaults to the full run's data/dams/batch/all-v2/merged/dams.parquet; pass --pilot for the pilot's.
 
 The connection is naturewatch-app's importer's (supabase/import_wdpa.py open_connection), loaded from the app
 checkout beside this repo: DATABASE_URL, the local stack by default, or SUPABASE_ACCESS_TOKEN for a short-lived
@@ -28,6 +29,9 @@ sys.path.insert(0, str(HERE))
 
 APP = Path(os.environ.get("NATUREWATCH_APP", ROOT.parent / "naturewatch-app"))
 DATA = ROOT / "data" / "dams" / "batch"
+GDW = ROOT / "data" / "water" / "gdw-seed" / "barriers.parquet"
+OFF = {"height_m": 3, "capacity_mcm": 10}  # times apart that count as a disagreement
+LIMITS = 0.01  # the share of a source's comparable values that may disagree
 COLUMNS = ("dam_id", "name", "other_names", "river", "iso3", "since", "before_year", "year_source", "year_url",
            "barrier", "height_m", "capacity_mcm", "power_mw", "main_use", "operator", "owner", "wikipedia")
 
@@ -60,6 +64,37 @@ def file_counts(rows: list[tuple]) -> dict:
     return {"rows": len(rows), "since_by_source": dict(sorted(by_source.items())), "barrier": dict(sorted(by_barrier.items()))}
 
 
+def disagreement(path: Path, gdw: Path) -> dict:
+    """The file's values against Global Dam Watch's for the same dams, by year source: a count check cannot see a value
+    that belongs to another dam. `failed` names the sources past LIMITS. Years are shown, not limited: a register often
+    holds the first construction where Global Dam Watch holds a raising."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute(f"""CREATE TEMP TABLE pairs AS SELECT r.dam_id, r.name, coalesce(r.year_source, 'none') AS source,
+        r.since, g.YEAR_DAM AS gdw_year, r.height_m, g.DAM_HGT_M AS gdw_height, r.capacity_mcm, g.CAP_MCM AS gdw_capacity,
+        CASE WHEN r.height_m > 0 AND g.DAM_HGT_M > 0 THEN greatest(r.height_m / g.DAM_HGT_M, g.DAM_HGT_M / r.height_m) END AS height_times,
+        CASE WHEN r.capacity_mcm > 0 AND g.CAP_MCM > 0
+             THEN greatest(r.capacity_mcm / g.CAP_MCM, g.CAP_MCM / r.capacity_mcm) END AS capacity_times,
+        CASE WHEN r.since IS NOT NULL AND g.YEAR_DAM > 0 THEN abs(r.since - g.YEAR_DAM) END AS year_gap
+        FROM read_parquet('{path}') r JOIN read_parquet('{gdw}') g ON r.dam_id = 'gdw:' || g.GDW_ID""")
+    out, failed = {}, []
+    for source, n, years, year_off, heights, height_off, capacities, capacity_off in con.execute(f"""
+            SELECT source, count(*), count(year_gap), count(*) FILTER (year_gap > 10),
+                   count(height_times), count(*) FILTER (height_times > {OFF['height_m']}),
+                   count(capacity_times), count(*) FILTER (capacity_times > {OFF['capacity_mcm']})
+            FROM pairs GROUP BY 1 ORDER BY 2 DESC""").fetchall():
+        out[source] = {"dams": n, "year_off_10": [year_off, years], "height_off": [height_off, heights],
+                       "capacity_off": [capacity_off, capacities]}
+        for field, (bad, of) in (("height_m", (height_off, heights)), ("capacity_mcm", (capacity_off, capacities))):
+            if bad > 2 and of >= 50 and bad / of > LIMITS:
+                failed.append(f"{source} {field}: {bad} of {of}")
+    worst = con.execute("""SELECT dam_id, name, source, since, gdw_year, round(height_m, 1), gdw_height,
+        round(capacity_mcm, 2), gdw_capacity FROM pairs
+        ORDER BY greatest(coalesce(height_times, 1), coalesce(capacity_times, 1)) DESC LIMIT 20""").fetchall()
+    return {"by_source": out, "worst": worst, "failed": failed}
+
+
 def table_counts(conn) -> dict:
     rows = conn.execute("select count(*) as n from public.dams").fetchone()["n"]
     by_source = {r["year_source"]: r["n"] for r in conn.execute(
@@ -80,7 +115,13 @@ def command_counts(path: Path) -> dict:
     return out
 
 
+def command_compare(path: Path) -> dict:
+    return disagreement(path, GDW)
+
+
 def command_load(path: Path) -> dict:
+    if failed := disagreement(path, GDW)["failed"]:
+        raise SystemExit("not loaded, too many values disagree with Global Dam Watch: " + "; ".join(failed))
     rows = file_rows(path)
     started = time.perf_counter()
     conn = importer().open_connection()
@@ -127,14 +168,14 @@ def command_check(path: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("counts", "load", "check"))
+    parser.add_argument("command", choices=("counts", "compare", "load", "check"))
     parser.add_argument("--file", type=Path)
     parser.add_argument("--pilot", action="store_true")
     args = parser.parse_args()
-    path = args.file or DATA / ("pilot" if args.pilot else "all") / "merged" / "dams.parquet"
+    path = args.file or DATA / ("pilot-v2" if args.pilot else "all-v2") / "merged" / "dams.parquet"
     if not path.exists():
         raise SystemExit(f"{path} not found: run python dams/batch.py merge first")
-    result = {"counts": command_counts, "load": command_load, "check": command_check}[args.command](path)
+    result = {"counts": command_counts, "compare": command_compare, "load": command_load, "check": command_check}[args.command](path)
     print(json.dumps(result, indent=1, default=str))
     if args.command == "check" and not result["ok"]:
         raise SystemExit("check failed")

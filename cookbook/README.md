@@ -241,9 +241,9 @@ How the ranges were made:
 
 One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
 
-## dam-records-v1
+## dam-records-v2
 
-`recipes/dam-records-v1.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
+`recipes/dam-records-v2.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
 
 ### Expected cost, written 12 December 2026 before any job
 
@@ -289,3 +289,15 @@ From machine time at the rates of the Water runs, not from the bill.
 | Tiles v5 | 0.29 hours on one spot `e2-standard-8` | about $0.04 | 859,020,710 bytes | about $0.02 |
 
 With the pilots, one-off compute for task 02 was about $0.24.
+
+### Task 03b, expected cost, written 16 December 2026 after the pilot
+
+The pilot cost about $0.035 (29.6 minutes on a spot `e2-standard-4`). The full records job does the same work as task 02's, and the tiles job is unchanged.
+
+| Step | Machine time | Compute | Storage a month |
+| --- | --- | --- | --- |
+| Records v2, with the block shapes kept | about 2.1 task-hours on spot `e2-standard-4` | about $0.15 | about $0.02 |
+| Load | the laptop | $0 | no change to the plan |
+| Tiles v6 | about 0.3 hours on one spot `e2-standard-8` | about $0.04 | about $0.02 |
+
+Actual, 16 December 2026, from machine time at the rates above: records v2 about $0.15 (`992727530` bytes kept, about $0.02 a month), tiles v6 about $0.04 (859,051,528 bytes, about $0.02 a month), the pilot about $0.035.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The dam records and the v5 Water tiles as Batch jobs in europe-west1 (Dam Years task 02). The helpers are
+"""The dam records and the v6 Water tiles as Batch jobs in europe-west1 (Dam Years task 02). The helpers are
 water/batch.py's and roads/batch.py's.
 
   python dams/sources.py prepare --upload                  the prepared year sources, which the records job reads
@@ -8,7 +8,7 @@ water/batch.py's and roads/batch.py's.
   python dams/batch.py records [--pilot]                    totals from the block records written so far
   python dams/batch.py merge [--pilot]                      on this computer: dams/merge.py over the block records,
                                                             then upload dams.parquet, index.parquet and summary.json
-  python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v5 from the block shapes and the index
+  python dams/batch.py submit tiles [--pilot] [--approved]  water.pmtiles v6 from the block shapes and the index
 
 Records job, one task per run of blocks (spot e2-standard-4, on the places Tippecanoe image for pmtiles). Each block reads its v3 water seed and its own and its
 neighbours' Energy dams, writes the v3 dam and works rows (water/tiles.py), then dams/records.py with the Overture
@@ -48,8 +48,8 @@ def _load(name: str, path: Path):
 wb = _load("water_batch", ROOT / "water" / "batch.py")  # seeds, GDW, block plan
 rb, gcs, blocks = wb.rb, wb.gcs, wb.blocks
 
-RECIPE_PATH = ROOT / "cookbook" / "recipes" / "dam-records-v1.yaml"
-RECORDS = "gs://nature-watch-bucket/seeds/dams/records/2026-10/v1/"
+RECIPE_PATH = ROOT / "cookbook" / "recipes" / "dam-records-v2.yaml"
+RECORDS = "gs://nature-watch-bucket/seeds/dams/records/2026-10/v2/"
 SOURCES = "gs://nature-watch-bucket/seeds/dams/sources/"
 SOURCE_FILES = ("wikidata.parquet", "register_us.parquet", "register_no.parquet")
 STREAMS = "read_parquet('s3://overturemaps-us-west-2/release/2026-10-21.0/theme=base/type=water/*.parquet')"
@@ -57,7 +57,7 @@ DATA = ROOT / "data" / "dams" / "batch"
 SHAPELY_VERSION = "2.1.2"
 DAM_FILES = ("dams/batch.py", "dams/records.py", "dams/model.py", "dams/barrier.py", "dams/match.py", "dams/tiles.py")
 CODE_FILES = (*wb.TILE_CODE_FILES, *DAM_FILES)
-RECIPE_COPIES = (*wb.RECIPE_COPIES, "cookbook/recipes/dam-records-v1.json")
+RECIPE_COPIES = (*wb.RECIPE_COPIES, "cookbook/recipes/dam-records-v2.json")
 SHAPES = {"records": {**rb.SHAPES["seed"]}, "tiles": {**rb.SHAPES["vector"]}}
 
 
@@ -77,12 +77,10 @@ def records_prefix(pilot: bool) -> str:
 
 
 def block_object(block: str, name: str, pilot: bool) -> str:
-    """dams.parquet, matches.parquet and the block JSON beside the records; shapes and works in scratch."""
+    """A block's Parquet files and its JSON, beside the records. The shapes stay, so tiles can be rebuilt from them."""
     if name == "json":
         return gcs.gs_join(records_prefix(pilot), f"blocks/{block}.json")
-    if name in ("dams.parquet", "matches.parquet"):
-        return gcs.gs_join(records_prefix(pilot), f"blocks/{block}/{name}")
-    return gcs.gs_join(scratch(pilot), f"blocks/{block}/{name}")
+    return gcs.gs_join(records_prefix(pilot), f"blocks/{block}/{name}")
 
 
 # ---- records task ----------------------------------------------------------------------
@@ -227,7 +225,7 @@ def recipe_tiles_path() -> str:
 
 
 def block_records(pilot: bool) -> dict[str, dict]:
-    return rb.fetch_records(gcs.gs_join(records_prefix(pilot), "blocks/"), DATA / ("pilot" if pilot else "all") / "records")
+    return rb.fetch_records(gcs.gs_join(records_prefix(pilot), "blocks/"), DATA / ("pilot-v2" if pilot else "all-v2") / "records")
 
 
 def make_plan(kind: str, pilot: str | None) -> dict:
@@ -259,15 +257,15 @@ def command_merge(pilot: bool) -> None:
         missing = sorted(expected - set(found))
         if missing:
             raise SystemExit(f"{len(missing)} blocks have no record, for example {missing[0]}")
-    local = DATA / ("pilot" if pilot else "all")
+    local = DATA / ("pilot-v2" if pilot else "all-v2")
     dirs = []
     for block, record in found.items():
         folder = local / "blocks" / block
         folder.mkdir(parents=True, exist_ok=True)
-        for name in ("dams.parquet", "matches.parquet"):
-            if name in record.get("bytes", {}) and not (folder / name).exists():
-                gcs.gcloud(["storage", "cp", block_object(block, name, pilot), str(folder / name)])
         dirs.append(folder)
+    # one call for every block: a call per file took 35 minutes
+    gcs.gcloud(["storage", "rsync", "-r", r"--exclude=.*(shapes|works)\.parquet$|.*\.json$",
+                gcs.gs_join(records_prefix(pilot), "blocks"), str(local / "blocks")])
     out = local / "merged"
     summary = merge.merge(dirs, out)
     print(json.dumps(summary, indent=1))
@@ -350,7 +348,7 @@ def command_submit(kind: str, pilot: str | None, approved: bool) -> None:
         sizes = [len(g) for g in plan["groups"]]
         print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, {min(sizes)}–{max(sizes)} a task, "
               f"spot {SHAPES[kind]['machine']}")
-        print(f"output: {gcs.gs_join(records_prefix(plan['pilot']), 'blocks/')} and {gcs.gs_join(scratch(plan['pilot']), 'blocks/')}")
+        print(f"output: {gcs.gs_join(records_prefix(plan['pilot']), 'blocks/')}")
     print(f"config {config_path}")
     print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
     print(f"tasks:  gcloud batch tasks list --job={name} --location={gcs.REGION} --project={gcs.PROJECT}")

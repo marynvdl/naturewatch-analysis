@@ -1,6 +1,6 @@
 # Dams: records, years and barriers
 
-Task 01 of the Dam Years parcel (`../naturewatch-app/docs/parcels/dam-years.md`): the dam model and the free year sources, sampled on the laptop. Nothing is written to a bucket or to Supabase. The draft recipe is `cookbook/recipes/dam-records-v1.yaml`. It reads the v3 dam features of `water/` and changes nothing there.
+Task 01 of the Dam Years parcel (`../naturewatch-app/docs/parcels/dam-years.md`): the dam model and the free year sources, sampled on the laptop. Nothing is written to a bucket or to Supabase. The draft recipe is `cookbook/recipes/dam-records-v2.yaml`. It reads the v3 dam features of `water/` and changes nothing there.
 
 ## Run
 
@@ -205,7 +205,7 @@ A `dams` row is kept for a dam with a name, a year or Global Dam Watch data: Kru
 
 ## Task 02: records, the `dams` table and the v4 tiles
 
-The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v1.yaml`.
+The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v2.yaml`.
 
 ```
 python dams/sources.py prepare --upload                 # the year sources as Parquet, and the countries, to seeds/dams/sources/
@@ -345,3 +345,37 @@ gcloud batch jobs delete dams-2026-10-tiles-202612151318 --location=europe-west1
 It succeeded: 17 min 38 s, 859,020,710 bytes, zooms 2–13, the same feature counts as v4, peak 1.3 GB. `strategies` shows no dropped features at any zoom, and the largest zoom 7 tile is 136,167 bytes. Distinct dams with a point: 41,145 at zoom 6, 41,145 at zoom 7 (every Global Dam Watch dam) and 1,340,798 at zoom 8. The Kruger renders `tiles-water-v5-z10.png` and `-z13.png` are identical to v4's; zoom 7 shows the Global Dam Watch dots and the reservoirs. The Range check passed.
 
 On 15 December 2026 v4 and `gs://nature-watch-bucket/scratch/dams/` were deleted, and no Batch job was left running. The scratch held the block shapes, so a later tiles build must first run the records job again (about $0.15).
+
+## Task 03b: record fixes
+
+The rules are in `dams/merge.py` (`choose_registers`, `choose_items`, `tidy`) and `dams/match.py`. The block job now writes every register dam within 1 km of a dam, with its distance to the nearest wall, and the merge chooses. Values checked by hand are in `cookbook/dam-values.csv`. `dams/load.py compare` sets a file's values against Global Dam Watch, and `load` refuses a file where over 1% of a source's heights (3 times apart) or capacities (10 times apart) disagree.
+
+**Pilot, 16 December 2026.** `dams-2026-10-records-pilot-30n-100w-and-26-202612160752`: the 27 blocks of the contiguous United States, Norway and South Africa, 1 task, spot `e2-standard-4`, 29 min 36 s.
+
+| Dams that disagree with Global Dam Watch | Records v1 | Pilot |
+| --- | --- | --- |
+| US heights, 3 times apart | 114 of 3,882 | 3 of 3,822 |
+| US capacities, 10 times apart | 169 of 3,965 | 26 of 3,897 |
+| South Africa capacities | 18 of 327 | 0 of 311 |
+| Norway capacities | 12 of 142 | 1 of 135 |
+| US years, over 10 years apart | 159 of 3,897 | 101 of 3,837 |
+| South Africa years | 115 of 242 | 113 of 233 |
+
+v1 is the whole world and the pilot its 27 blocks, which hold nearly all the dams of these registers. Heights and capacities are also what the rules judge by, so the years are the independent check. Most of the years still apart are a first construction against a later raising or rebuilding, such as Fort Peck (1940 against 1957).
+
+Against v1 in the same blocks, 49,335 years are the same, 677 changed, 2,696 were lost and 7,499 gained. A pond and its wall that do not touch are two dams here, and both now take the register dam whose name they share.
+
+**Names.** With OpenStreetMap's name first, 2,907 of 7,828 Global Dam Watch dams named in both would get a different name: 1,448 in another script, and many parts of a dam (Mica: Spillway Sluice Gates). In South Africa 36 would change, mostly to the current name.
+
+**Records v2, all blocks.** Approved by the user on 16 December 2026, with OpenStreetMap's name first in South Africa only. Submitted as `dams-2026-10-records-202612160839`: 20 tasks, 342 blocks, spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/dams/records/2026-10/v2/blocks/`, with the shapes. `20261216120000_checked_dam_years.sql` was applied to the hosted database after a dry run.
+
+```
+gcloud batch jobs describe dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-202612160839 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+It succeeded in 18 min 37 s. The merge (`merge`, 5 min 24 s on the laptop, with one download call for every block) gave the same 1,340,798 dams and 254,850 rows. 72,008 dams have `since`, against 67,327: US 53,871, Global Dam Watch 10,999, Wikidata 3,926, Norway 1,483, OpenStreetMap 1,109, South Africa 598 and 22 checked by hand. 479 are after 2016. Every source passes `compare`: US heights 3 of 3,858 and capacities 26 of 3,935, South Africa 0, Norway 1 of 135.
+
+**Hosted load.** 254,850 rows in 75 s, and `check` passed. The table reads 98,910,208 bytes until the space of the replaced rows is used again; v1 alone was 49 MB.
+
+**Tiles v6.** `dams-2026-10-tiles-202612160910`, one spot `e2-standard-8`, 16 min 58 s, 859,051,528 bytes at `gs://nature-watch-tiles/water/2026-10/v6/water.pmtiles`. No zoom dropped a feature. 41,145 dams have a point at zooms 6 and 7, and 1,340,798 at zoom 8. v5 stays until no deployed app reads it. The scratch was deleted; the block shapes are with the records, so a later tiles build needs only the merge and the tiles job.

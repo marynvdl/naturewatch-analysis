@@ -1,19 +1,20 @@
 # Hand-edited catalog for the dam records of the Dam Years parcel (naturewatch-app docs/parcels/dam-years.md).
 # Task 01 sampled the rules, chosen by the user on 14 December 2026; task 02 builds them globally (dams/batch.py),
-# loads the rows into the Supabase `dams` table (dams/load.py) and writes the slim v5 Water tiles.
+# loads the rows into the Supabase `dams` table (dams/load.py) and writes the slim v6 Water tiles.
 # One record per dam, reservoir first, with its year, the year's source and the barrier class. dams/README.md holds the
 # counts, the hand checks and the renders.
 id: dam-records-v1
 title: Dam records, years and barriers, from dams-2026-10-v3 and free year sources
 from: dams-2026-10-v3
-with: water-works-2026-10-v1  # its rows go into the v5 archive unchanged, a weir with barrier partial
+with: water-works-2026-10-v1  # its rows go into the v6 archive unchanged, a weir with barrier partial
 inputs:
   # The dams-2026-10-v3 seeds (water, infrastructure, Global Dam Watch) and these:
   streams: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=base/type=water/  # stream and river lines, read per block for the barrier
   sources: gs://nature-watch-bucket/seeds/dams/sources/  # dams/sources.py prepare: one Parquet file per source, and the countries
 records:
-  path: gs://nature-watch-bucket/seeds/dams/records/2026-10/v1/
-  # blocks/<block>/{dams,matches}.parquet and <block>.json per block; dams.parquet (the table rows),
+  path: gs://nature-watch-bucket/seeds/dams/records/2026-10/v2/
+  # Version 2 (task 03b) chooses the register and Wikidata matches by name and size; version 1 took the nearest shape,
+  # so a pond could beat the dam it lies beside. blocks/<block>/{dams,matches,shapes,works}.parquet and <block>.json per block; dams.parquet (the table rows),
   # index.parquet (every dam: point, point_max_zoom, since, barrier, named) and summary.json from dams/merge.py.
   table: public.dams  # naturewatch-app supabase/migrations/20261214120000_dams.sql
 countries:
@@ -51,13 +52,13 @@ sources:
     name: US Army Corps of Engineers, National Inventory of Dams
     url: https://nid.sec.usace.army.mil/api/nation/csv
     licence: public domain (US government work)
-    # Year Completed. Matched by position: the nearest register dam within register_km.
+    # Year Completed. Matched within register_km by name, size and the nearest wall (dams/merge.py choose_registers).
   register_no:
     name: NVE, dams and reservoirs (VassdragsreguleringVannkraft layers 5 and 9)
     url: https://gis3.nve.no/map/rest/services/Mapservices/VassdragsreguleringVannkraft/MapServer
     licence: NLOD-1.0
     attribution: Norges vassdrags- og energidirektorat (NVE)
-    # idriftsattAar, the year in service. Matched by position.
+    # idriftsattAar, the year in service. Matched as the US register.
   gsw:
     # Deferred by the user on 14 December 2026: few years after 2016, and the JRC download is slow.
     deferred: true
@@ -78,7 +79,7 @@ point:
 year:
   # National registers come before Global Dam Watch: chosen by the user on 12 December 2026, after the South Africa
   # register dated the first construction where GRanD often dates a raising (Buffelspoort 1937 against 1979).
-  # The edit comes with task 04. With no year, a Global Dam Watch PRE_YEAR is stored as before_year.
+  # The edit comes with task 04; until then cookbook/dam-values.csv holds the values checked by hand. With no year, a Global Dam Watch PRE_YEAR is stored as before_year.
   order: [edit, register_za, register_us, register_no, gdw, osm, wikidata]
   match:
     name_km: 5.0
@@ -100,15 +101,16 @@ barrier:
     unknown: the rest.
 card:
   # Chosen by the user on 14 December 2026. A value is the first source that has one, in the order dams/merge.py
-  # FIELD_ORDER gives: the name from Global Dam Watch, OpenStreetMap, the registers, then Wikidata; the rest from the
+  # FIELD_ORDER gives: the name from Global Dam Watch, OpenStreetMap, the registers, then Wikidata (in South Africa
+  # OpenStreetMap first, since Global Dam Watch holds former names there); the rest from the
   # registers, then Global Dam Watch, OpenStreetMap and Wikidata.
   fields: [name, other_names, river, country, year, year_source, year_url, barrier, height_m, capacity_mcm,
              power_mw, main_use, operator, owner, wikipedia]
   # A row is kept for a dam with a name, a year or Global Dam Watch data.
 tiles:
-  # Version 5 of the Water archive. Version 4 had the small dots from zoom 7, where Tippecanoe dropped 46% of them to
+  # Version 6 of the Water archive: version 5 with the corrected years and barriers. Version 4 had the small dots from zoom 7, where Tippecanoe dropped 46% of them to
   # stay under its tile size limit (dams/README.md). Version 3 stays published until the catalog moves (Dam Years task 03).
-  path: gs://nature-watch-tiles/water/2026-10/v5/water.pmtiles
+  path: gs://nature-watch-tiles/water/2026-10/v6/water.pmtiles
   scheme: pmtiles
   format: mvt
   min_zoom: 2

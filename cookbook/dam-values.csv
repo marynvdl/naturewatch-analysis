@@ -1,0 +1,24 @@
+dam_id,name,field,value,source_url,checked,note
+osm:r9998429,Julius Nyerere,since,2022,https://www.enerdata.net/publications/daily-energy-news/tanzania-starts-filling-21-gw-julius-nyerere-hydro-project.html,2026-12-16,The year the reservoir began to fill; chosen by the user over the 2026 inauguration
+gdw:27844,Mobayi-Mbongo,since,1989,https://actualite.cd/2024/10/24/nord-ubangi-panne-delectricite-gbadolite-la-centrale-hydroelectrique-de-mobayi-mbongo,2026-12-16,
+gdw:27844,Mobayi-Mbongo,barrier,partial,,2026-12-16,From the user: the barrier spans part of the river
+gdw:25453,Barrage Inga I,since,1972,https://en.wikipedia.org/wiki/Inga_dams,2026-12-16,
+gdw:30308,Barrage Inga II,since,1982,https://en.wikipedia.org/wiki/Inga_dams,2026-12-16,
+osm:r6854187,Wudongde,since,2020,https://en.wikipedia.org/wiki/Wudongde_Dam,2026-12-16,"First unit June 2020, all units June 2021"
+osm:r21115399,Lianghekou,since,2021,https://en.wikipedia.org/wiki/Lianghekou_Dam,2026-12-16,
+osm:r10222873,La Romaine-4,since,2022,https://en.wikipedia.org/wiki/Romaine_River,2026-12-16,
+gdw:270,Nizhnekamsk,since,1979,https://en.wikipedia.org/wiki/Nizhnekamsk_Hydroelectric_Station,2026-12-16,First unit; filled 1978-1981
+gdw:56,Lake Tharthar,since,1956,https://en.wikipedia.org/wiki/Lake_Tharthar,2026-12-16,
+gdw:277,Shulbinsk,since,1987,https://samruk-energy.kz/en/company/group-of-companies/ao-shulbinskaya-ges,2026-12-16,First unit
+gdw:1928,Somasila,since,1989,https://en.wikipedia.org/wiki/Somasila_Dam,2026-12-16,
+gdw:33408,Narva Reservoir,since,1956,https://en.wikipedia.org/wiki/Narva_Reservoir,2026-12-16,Built 1955-1956
+gdw:33608,Sergeyev,since,1969,https://en.wikipedia.org/wiki/Sergeyev_Dam,2026-12-16,
+gdw:7523,Penza (Sura),since,1979,https://ru.wikipedia.org/wiki/Пензенское_водохранилище,2026-12-16,Built 1976-1979
+gdw:1336,Karatomar,since,1966,https://ru.wikipedia.org/wiki/Каратомарское_водохранилище,2026-12-16,Kazinform gives 1965
+gdw:7510,Vazuza,since,1978,https://en.wikipedia.org/wiki/Vazuza_Reservoir,2026-12-16,Filled 1977-1978
+gdw:7530,Voronezh,since,1972,https://wldb.ilec.or.jp/Display/html/3514,2026-12-16,
+gdw:33673,Pechenihy,since,1962,https://uk.wikipedia.org/wiki/Печенізьке_водосховище,2026-12-16,Filling began August 1962
+gdw:7566,Lake Kerkini,since,1932,https://en.wikipedia.org/wiki/Lake_Kerkini,2026-12-16,Dam replaced in 1982
+gdw:1917,Bueng Boraphet,since,1930,https://en.wikipedia.org/wiki/Bueng_Boraphet,2026-12-16,BirdLife gives 1927
+osm:r2195379,Koksaray,since,2011,https://en.trend.az/business/economy/1982069.html,2026-12-16,
+gdw:7570,Daxihaizi,since,1972,https://en.wikipedia.org/wiki/Daxihaizi_Reservoir,2026-12-16,
