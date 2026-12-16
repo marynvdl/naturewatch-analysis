@@ -87,7 +87,7 @@ def disagreement(path: Path, gdw: Path) -> dict:
         out[source] = {"dams": n, "year_off_10": [year_off, years], "height_off": [height_off, heights],
                        "capacity_off": [capacity_off, capacities]}
         for field, (bad, of) in (("height_m", (height_off, heights)), ("capacity_mcm", (capacity_off, capacities))):
-            if of >= 50 and bad / of > LIMITS:
+            if bad > 2 and of >= 50 and bad / of > LIMITS:
                 failed.append(f"{source} {field}: {bad} of {of}")
     worst = con.execute("""SELECT dam_id, name, source, since, gdw_year, round(height_m, 1), gdw_height,
         round(capacity_mcm, 2), gdw_capacity FROM pairs

@@ -265,7 +265,7 @@ def command_merge(pilot: bool) -> None:
         dirs.append(folder)
     # one call for every block: a call per file took 35 minutes
     gcs.gcloud(["storage", "rsync", "-r", r"--exclude=.*(shapes|works)\.parquet$|.*\.json$",
-                gcs.gs_join(records_prefix(pilot), "blocks/"), str(local / "blocks")])
+                gcs.gs_join(records_prefix(pilot), "blocks"), str(local / "blocks")])
     out = local / "merged"
     summary = merge.merge(dirs, out)
     print(json.dumps(summary, indent=1))

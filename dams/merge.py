@@ -65,6 +65,8 @@ MAX_HEIGHT_M = 336.0  # Rogun, 335 m, is the tallest dam under construction
 MAX_DEPTH_M = 300.0  # capacity over reservoir area; past it the two are not of the same reservoir
 MIN_DEPTH_M = 0.05
 SIZE_TIMES = {"named": 20.0, "near": 4.0}  # a register dam's size may differ from Global Dam Watch's by this factor
+WALL_TIMES = 3.0  # walls this far apart in height are not the same wall, such as a dam and its side wall
+MIN_WALL_M = 5.0  # below it a Global Dam Watch height is too rough to judge by
 ZA_TIMES = 10.0  # the same for South Africa's register, matched by name
 VALUE_TIMES = 3.0  # a Wikidata height or capacity further than this from Global Dam Watch's is dropped
 HAND_VALUES = HERE.parent / "cookbook" / "dam-values.csv"  # checked by hand, before every source
@@ -139,11 +141,13 @@ def size_gap(row: dict, g: dict | None, area_km2: float | None) -> float | None:
 
 def choose_registers(candidates: list[dict], values: dict[str, dict], dams: dict[str, dict], names: dict[str, set[str]],
                      gdw_rows: dict[str, dict]) -> tuple[dict[str, dict], dict[str, int]]:
-    """One register dam per dam, and one dam per register dam: ({dam_id: match}, counts of what was refused).
+    """One register dam per dam: ({dam_id: match}, counts of what was refused). A register dam goes to one dam, and to
+    others nearby only when they share its name.
 
     A pair is refused when the sizes disagree by SIZE_TIMES, or when the names differ, no wall or point is near and no
-    size confirms it. The rest are taken in order: a shared name, the closer size, the nearer wall, the nearer shape."""
-    pairs, refused = [], {"size": 0, "outline_only": 0}
+    size confirms it. A low side wall of a tall dam is refused too. The rest are taken in order: a shared name, the closer
+    size, the taller wall of the same name, the nearer wall, the nearer shape."""
+    pairs, refused = [], {"size": 0, "side_wall": 0, "outline_only": 0}
     for m in candidates:
         row, d = values.get(m["key"]), dams.get(m["dam_id"])
         if row is None or d is None:
@@ -154,10 +158,16 @@ def choose_registers(candidates: list[dict], values: dict[str, dict], dams: dict
         if gap is not None and gap > SIZE_TIMES["named" if named else "near"]:
             refused["size"] += 1
             continue
+        tall = positive(gdw_rows[m["dam_id"]]["DAM_HGT_M"]) if m["dam_id"] in gdw_rows else None
+        height = positive(row["height_m"])
+        if tall and tall >= MIN_WALL_M and (times(tall, height) or 1) > WALL_TIMES:
+            refused["side_wall"] += 1
+            continue
         if not named and m["anchor_km"] is None and gap is None and names[m["dam_id"]] and row_names:
             refused["outline_only"] += 1
             continue
-        order = (not named, round(math.log10(gap)) if gap else 0, m["anchor_km"] is None, m["anchor_km"] or 0.0, m["km"],
+        # side walls share the dam's name and capacity, so the tallest of several named rows is the dam
+        order = (not named, round(math.log10(gap)) if gap else 0, -(height or 0.0) if named else 0.0, m["anchor_km"] is None, m["anchor_km"] or 0.0, m["km"],
                  -(row["capacity_mcm"] or 0.0), m["key"], m["dam_id"])
         pairs.append((order, m | {"tier": "name" if named else "near"}))
     out, used = {}, set()
@@ -165,6 +175,14 @@ def choose_registers(candidates: list[dict], values: dict[str, dict], dams: dict
         if m["dam_id"] not in out and m["key"] not in used:
             out[m["dam_id"]] = m
             used.add(m["key"])
+    # A pond and its wall that do not touch are two dams here. Both take the register dam whose name they share.
+    for order, m in sorted(pairs, key=lambda p: p[0]):
+        if order[0] or m["dam_id"] in out:
+            continue
+        row = values[m["key"]]
+        row_names = {match.norm(n) for n in [row["name"], *(row["names"] or [])]} - {""}
+        if any(match.names_match(a, b) and match.numbers(a) == match.numbers(b) for a in row_names for b in names[m["dam_id"]]):
+            out[m["dam_id"]] = m
     return out, refused
 
 

@@ -158,6 +158,24 @@ def test_a_pond_on_the_shore_does_not_beat_the_dam():  # Garrison Dam
     assert chosen(pairs[:1], values, {"gdw:20": dam(1130.3)}, names, gdw) == {}  # nothing rather than the pond
 
 
+def test_a_pond_and_its_wall_share_a_register_dam_by_name():
+    values = {"S7": reg("SCS-Quapaw Creek Site-07", 1.0)}
+    pairs = [pair("S7", "osm:w1", 0.015), pair("S7", "osm:n2", 0.04, 0.04), pair("S7", "osm:n3", 0.5, 0.5)]
+    names = {"osm:w1": {"Quapaw Creek Site 7 Reservoir"}, "osm:n2": {"Quapaw Creek Site 7 Dam"}, "osm:n3": {"Quapaw Creek Site 8 Dam"}}
+    dams = {k: dam(0.2) for k in names}
+    assert chosen(pairs, values, dams, names) == {"osm:w1": "S7", "osm:n2": "S7"}
+    assert not merge.match.names_match("quapaw creek site 7", "quapaw creek site 8")
+
+
+def test_a_side_wall_does_not_stand_for_the_dam():  # Mossyrock
+    gdw = {"gdw:548": {"CAP_MCM": 2078.4, "DAM_HGT_M": 185.0}}
+    values = {"DIKE": reg("Mossyrock Dike", 2078.0, 7.0), "MAIN": reg("Mossyrock", 2078.0, 184.7)}
+    pairs = [pair("DIKE", "gdw:548", 0.0, 0.0), pair("MAIN", "gdw:548", 0.3, 0.3)]
+    assert chosen(pairs, values, {"gdw:548": dam(48.0)}, {"gdw:548": {"Mossyrock"}}, gdw) == {"gdw:548": "MAIN"}
+    assert chosen(pairs[:1], values, {"gdw:548": dam(48.0)}, {"gdw:548": {"Mossyrock"}}, gdw) == {}
+    assert chosen(pairs, values, {"gdw:548": dam(48.0)}, {"gdw:548": {"Mossyrock"}}) == {"gdw:548": "MAIN"}
+
+
 def test_a_dam_is_not_given_to_the_reservoir_below_it():  # Grand Coulee and Rufus Woods Lake
     gdw = {"gdw:105": {"CAP_MCM": 6395.6, "DAM_HGT_M": 168.0}}
     values = {"WA262": reg("Grand Coulee Dam", 11984.0, 167.6), "WA299": reg("Chief Joseph Dam", 731.0, 70.1)}

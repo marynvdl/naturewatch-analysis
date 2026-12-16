@@ -53,9 +53,15 @@ def norm(name: str | None) -> str:
     return " ".join(words)
 
 
+def numbers(name: str) -> set[int]:
+    """The numbers in a name: Quapaw Creek Site-07 is site 7."""
+    return {int(n) for n in re.findall(r"\d+", name)}
+
+
 def names_match(a: str, b: str) -> bool:
-    """Two normalised names match: equal, one a whole-word part of the other, or similar."""
-    if not a or not b:
+    """Two normalised names match: equal, one a whole-word part of the other, or similar. Names numbered apart, such as
+    site 7 and site 8, do not."""
+    if not a or not b or (numbers(a) and numbers(b) and numbers(a) != numbers(b)):
         return False
     if a == b:
         return True
