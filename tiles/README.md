@@ -649,4 +649,18 @@ Approved by the user on 16 December 2026 with the cost above. Scratch is `gs://n
 - **Shards** `tiles-cropland-2024-v4-shards`, 302 tasks, 8 at a time, spot `e2-standard-2`. The pilot shard is skipped.
   - status: `gcloud batch jobs describe tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
   - cancel: `gcloud batch jobs delete tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
-- **Merge** `tiles-cropland-2024-v4-merge`: submitted after every shard succeeds.
+- **Merge** `tiles-cropland-2024-v4-merge`, one spot `e2-standard-4`, after every shard succeeded.
+
+| | Result |
+| --- | --- |
+| Archive | `gs://nature-watch-tiles/cropland/2024/v4/cropland.pmtiles`, 3,462,633,486 bytes (3.22 GiB), zooms 0–11 |
+| Tiles | 1,275,734 (1,275,593 in shards, 141 upper-zoom), 413,097 distinct bodies. The same tile ids as version 3 |
+| Shard job | 302 of 302 succeeded, 7,769 s wall (2 h 9 min), 16.3 task-hours, slowest shard 481 s, peak 675,725,312 bytes |
+| Merge job | succeeded, 551 s, peak 8,418,332,672 bytes with the comparison, of 12 GiB requested |
+| Against version 3 | 216 tiles differ, 199 of them from zoom 5 up, and each of those touches a correction. The other 17 are at zooms 1–4 |
+| Inside corrections | 211,214 cells well inside a correction showed cropland at zoom 11 in version 3, and 0 in version 4 |
+| Sprout sample | 16 zoom 8 roots, 4 on corrections, 1,188 tiles byte-identical |
+| Range request | 206, `Cache-Control: public, max-age=31536000, immutable` |
+| Kept for updates | `gs://nature-watch-bucket/tiles/cropland/2024/v4/`: 302 shard records and 302 root tiles, 40,767,563 bytes of root tiles |
+| Cost | about $0.80–1.00 at list prices: 17.5 machine-hours of `e2-standard-2` with disk, 0.15 of `e2-standard-4`, and about 9 GiB of transfers at $0.02. Not yet checked against the bill (Crop Years task 02) |
+| Left over | no virtual machine. The shards, the code and the copy of the sprout are deleted |
