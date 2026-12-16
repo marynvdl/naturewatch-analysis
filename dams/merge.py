@@ -18,14 +18,13 @@ The rules (cookbook/recipes/dam-records-v2.yaml):
 - A Wikidata item belongs to one dam: its wall's tag, else the nearest that shares its name, else the nearest. Other
   dams keep it only as parts that touch the first, without its height and capacity (choose_items).
 - South Africa's register (no positions) matches by name among the dams inside South Africa (match.za_by_name).
-- Values checked by hand (cookbook/dam-values.csv) beat every source.
+- Approved edits of the app (dams/edits.py, --edits) beat every source, and an edited dam always gets a row.
 - The year is the first of YEAR_ORDER; with none, a Global Dam Watch "built before" year goes to before_year.
 - A card value is the first source that has one, in the order of FIELD_ORDER.
 """
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import re
@@ -37,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import barrier  # noqa: E402
+import edits as dam_edits  # noqa: E402
 import match  # noqa: E402
 import model  # noqa: E402
 
@@ -46,7 +46,7 @@ LAST_YEAR = 2026  # a later year is a plan, not a build
 YEAR_ORDER = ("register_za", "register_us", "register_no", "gdw", "osm", "wikidata")
 SOURCE_IDS = {  # the Supabase sources rows (naturewatch-app supabase/migrations/20261214120000_dams.sql)
     "register_za": "dws-registered-dams", "register_us": "usace-nid", "register_no": "nve-dams",
-    "gdw": "global-dam-watch", "osm": "openstreetmap", "wikidata": "wikidata", "hand": "nature-watch-checked",
+    "gdw": "global-dam-watch", "osm": "openstreetmap", "wikidata": "wikidata", "edit": "nature-watch-checked",
 }
 REGISTERS = ("register_za", "register_us", "register_no")
 FIELD_ORDER = {
@@ -72,7 +72,6 @@ WALL_TIMES = 3.0  # walls this far apart in height are not the same wall, such a
 MIN_WALL_M = 5.0  # below it a Global Dam Watch height is too rough to judge by
 ZA_TIMES = 10.0  # the same for South Africa's register, matched by name
 VALUE_TIMES = 3.0  # a Wikidata height or capacity further than this from Global Dam Watch's is dropped
-HAND_VALUES = HERE.parent / "cookbook" / "dam-values.csv"  # checked by hand, before every source
 GENERIC_NAMES = {
     "dam", "dams", "dam wall", "farm dam", "reservoir", "reservoirs", "pond", "weir", "lake", "barrage", "presa", "represa",
     "embalse", "barragem", "açude", "damm", "stausee", "unknown", "unnamed", "no name", "n/a", "none", "سد", "水库", "水坝",
@@ -211,18 +210,6 @@ def choose_items(matches: list[dict], dams: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
-def hand_values(path: Path) -> dict[str, dict[str, dict]]:
-    """{dam_id: {field: {value, source_url}}} from the hand-checked file."""
-    out: dict[str, dict[str, dict]] = {}
-    if path.exists():
-        with path.open(newline="") as handle:
-            for r in csv.DictReader(handle):
-                if r["field"] not in ("since", "barrier"):
-                    raise SystemExit(f"{path.name}: {r['field']} is not a field this file may set")
-                out.setdefault(r["dam_id"], {})[r["field"]] = r
-    return out
-
-
 def positive(value) -> float | None:
     """A Global Dam Watch number, None for its -99 and 0 placeholders."""
     return float(value) if value is not None and value > 0 else None
@@ -276,7 +263,7 @@ def read_rows(con, sql: str, params=None) -> list[dict]:
 
 
 def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", gdw: Path = GDW,
-          hand: Path = HAND_VALUES) -> dict:
+          edits: Path | None = None) -> dict:
     started = time.perf_counter()
     con = model.connect()
     out.mkdir(parents=True, exist_ok=True)
@@ -329,7 +316,7 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
         matches[source], refused[source] = choose_registers(
             [m for m in candidates if m["source"] == source], values[source], dams, names_of, gdw_rows)
     matches["wikidata"] = choose_items([m for m in candidates if m["source"] == "wikidata"], dams)
-    checked = hand_values(hand)
+    checked = dam_edits.by_dam(dam_edits.read(edits)) if edits else {}
 
     rows, index, dropped = [], [], {"height_m": 0, "capacity_mcm": 0}
     for dam_id, d in dams.items():
@@ -371,7 +358,7 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
             before, source, url = built(g["PRE_YEAR"]), "gdw", web_link(g["URL"])
         fixed = checked.get(dam_id, {})
         if "since" in fixed:
-            since, before, source, url = int(fixed["since"]["value"]), None, "hand", web_link(fixed["since"]["source_url"])
+            since, before, source, url = int(fixed["since"]["value"]), None, "edit", web_link(fixed["since"]["source_url"])
         if "barrier" in fixed:
             d["barrier"] = fixed["barrier"]["value"]
         row = {"dam_id": dam_id, "since": since, "before_year": before, "year_source": SOURCE_IDS.get(source),
@@ -384,11 +371,11 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
             names |= {n for n in gdw_names(g) if proper_name(n)}
         seen = {(row["name"] or "").casefold()}
         row["other_names"] = []
-        for n in sorted(names, key=str.casefold):
+        for n in sorted(names, key=lambda n: (n.casefold(), n)):  # the same spelling on every run
             if n.casefold() not in seen:
                 seen.add(n.casefold())
                 row["other_names"].append(n)
-        named = bool(row["name"] or since or before or g)
+        named = bool(row["name"] or since or before or g or fixed)
         if named:
             rows.append({c: row[c] for c in ROW_COLUMNS})
         index.append({"dam_id": dam_id, "lon": d["lon"], "lat": d["lat"], "point_max_zoom": d["point_max_zoom"],
@@ -396,7 +383,7 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
 
     write(con, out / "dams.parquet", rows, ROW_TYPES)
     write(con, out / "index.parquet", index, INDEX_TYPES)
-    by_source = {SOURCE_IDS[s]: sum(1 for r in rows if r["year_source"] == SOURCE_IDS[s] and r["since"]) for s in ("hand", *YEAR_ORDER)}
+    by_source = {SOURCE_IDS[s]: sum(1 for r in rows if r["year_source"] == SOURCE_IDS[s] and r["since"]) for s in ("edit", *YEAR_ORDER)}
     missing = sorted(set(checked) - set(dams))
     summary = {
         "blocks": len(found), "dams": len(dams), "rows": len(rows),
@@ -407,7 +394,7 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
         "since_after_2016": sum(1 for r in rows if r["since"] and r["since"] > 2016),
         "matched": {s: len(per) for s, per in matches.items()},
         "register_za": {"ambiguous": za_ambiguous, "unmatched": za_unmatched},
-        "refused": refused, "dropped": dropped, "hand_values_without_a_dam": missing,
+        "refused": refused, "dropped": dropped, "edits": sum(len(per) for per in checked.values()), "edits_without_a_dam": missing,
         "fields": {f: sum(1 for r in rows if r[f]) for f in (*FIELD_ORDER, "iso3")},
         "point_max_zoom": {str(z): sum(1 for i in index if i["point_max_zoom"] == z) for z in range(9, model.MAX_ZOOM + 1)},
         "dams_parquet_bytes": (out / "dams.parquet").stat().st_size,

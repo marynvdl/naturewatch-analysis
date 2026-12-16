@@ -12,6 +12,7 @@ import pytest
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 
+import edits  # noqa: E402
 import merge  # noqa: E402
 import model  # noqa: E402
 import records  # noqa: E402
@@ -32,6 +33,10 @@ GDW_POINT = "POINT(30.50 -25.00)"
 @pytest.fixture()
 def con():
     return model.connect()
+
+
+def edit(dam_id: str, field: str, value: str, source_url: str = "") -> dict:
+    return {"dam_id": dam_id, "field": field, "value": value, "source_url": source_url}
 
 
 def source_row(**values) -> dict:
@@ -220,14 +225,14 @@ def test_text_names_and_links_are_cleaned():
     assert merge.web_link("https://x.org/WY1 /summary") is None and merge.web_link("see report") is None
 
 
-def merged(con, tmp_path, block_rows, matches, hand=None, **sources):
+def merged(con, tmp_path, block_rows, matches, edited=None, **sources):
     block = tmp_path / "blocks" / "b1"
     block.mkdir(parents=True)
     records.write_rows(con, block / "dams.parquet", block_rows, records.DAM_TYPES)
     records.write_rows(con, block / "matches.parquet", matches, records.MATCH_TYPES)
     out = tmp_path / "merged"
     summary = merge.merge([block], out, write_sources(con, tmp_path / "sources", **sources),
-                          write_gdw(con, tmp_path / "gdw.parquet"), hand or tmp_path / "none.csv")
+                          write_gdw(con, tmp_path / "gdw.parquet"), edited)
     rows = {r["dam_id"]: r for r in merge.read_rows(con, f"SELECT * FROM read_parquet('{out / 'dams.parquet'}')")}
     index = {r["dam_id"]: r for r in merge.read_rows(con, f"SELECT * FROM read_parquet('{out / 'index.parquet'}')")}
     return summary, rows, index
@@ -271,17 +276,44 @@ def test_before_year_when_no_source_gives_the_year(con, tmp_path):
     assert (rows["gdw:7"]["height_m"], rows["gdw:7"]["power_mw"]) == (40.0, None)  # -99 is no value
 
 
-def test_heights_in_feet_and_hand_values(con, tmp_path):  # Oroville and Mobayi-Mbongo
-    hand = tmp_path / "hand.csv"
-    hand.write_text("dam_id,name,field,value,source_url,checked,note\n"
-                    "osm:w1,X,since,1989,https://example.org/x,2026-12-16,\nosm:w1,X,barrier,partial,,2026-12-16,\n")
+def test_heights_in_feet_and_edits(con, tmp_path):  # Oroville and Mobayi-Mbongo
+    edited = tmp_path / edits.NAME
+    edits.write(edited, [edit("osm:w1", "since", "1989", "https://example.org/x"), edit("osm:w1", "barrier", "partial")])
     _, rows, index = merged(con, tmp_path, [block_row("osm:w1", osm_name="Oroville Dam", names=["Oroville Dam"])],
-                            [{"source": "wikidata", "key": "Q1", "dam_id": "osm:w1", "tier": "name", "km": 0.1}], hand,
+                            [{"source": "wikidata", "key": "Q1", "dam_id": "osm:w1", "tier": "name", "km": 0.1}], edited,
                             wikidata=[source_row(key="Q1", lon=30.0, lat=-25.0, year=1968, name="Oroville Dam", height_m=770.0)])
     row = rows["osm:w1"]
     assert (row["since"], row["year_source"], row["year_url"], row["barrier"], row["height_m"]) == \
         (1989, "nature-watch-checked", "https://example.org/x", "partial", None)
     assert (index["osm:w1"]["since"], index["osm:w1"]["barrier"]) == (1989, "partial")
+
+
+def test_an_edited_dam_gets_a_row_and_keeps_its_other_values(con, tmp_path):
+    edited = tmp_path / edits.NAME
+    edits.write(edited, [edit("osm:w5", "barrier", "partial"), edit("gdw:7", "since", "1999", "https://example.org/y"),
+                         edit("osm:w404", "since", "1990", "https://example.org/z")])
+    summary, rows, index = merged(con, tmp_path, [block_row("osm:w5", lon=30.5), block_row("osm:w6", lon=30.6),
+                                                  block_row("gdw:7", placed="gdw_point", walls=0, gdw_type="Dam")], [], edited)
+    assert set(rows) == {"osm:w5", "gdw:7"}  # osm:w6 has no name, year or edit
+    assert (rows["osm:w5"]["barrier"], rows["osm:w5"]["since"], index["osm:w5"]["named"]) == ("partial", None, True)
+    assert (rows["gdw:7"]["since"], rows["gdw:7"]["before_year"], rows["gdw:7"]["height_m"]) == (1999, None, 40.0)
+    assert (summary["edits"], summary["edits_without_a_dam"]) == (3, ["osm:w404"])
+
+
+def test_a_load_stops_when_the_edits_and_the_file_differ(tmp_path):
+    year, wall = edit("gdw:7", "since", "1999", "https://example.org/y"), edit("osm:w5", "barrier", "partial")
+    edits.write(tmp_path / edits.NAME, [year, wall])
+    kept = edits.read(tmp_path / edits.NAME)
+    dams = {"gdw:7": {"since": 1999, "barrier": "full"}, "osm:w5": {"since": None, "barrier": "partial"}}
+    assert edits.problems([year, wall], kept, dams) == []
+    assert edits.problems([year, wall], [year], dams) == ["osm:w5 barrier partial: approved after the merge"]
+    assert edits.problems([year], kept, dams) == ["osm:w5 barrier partial: no longer approved"]
+    assert edits.problems([year, wall], kept, dams | {"gdw:7": {"since": 1985, "barrier": "full"}}) == \
+        ["gdw:7 since 1999: the file has 1985"]
+    assert edits.problems([wall], [wall], {}) == ["osm:w5 barrier partial: the records have no such dam"]
+    edits.write(tmp_path / "bad.csv", [edit("gdw:7", "name", "X")])
+    with pytest.raises(SystemExit):
+        edits.read(tmp_path / "bad.csv")
 
 
 def test_south_africa_takes_the_openstreetmap_name_first(con, tmp_path):  # Gariep Dam
