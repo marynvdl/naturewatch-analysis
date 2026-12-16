@@ -681,3 +681,15 @@ The same build as 2024 version 4, with the same corrections snapshot. It covers 
 | **Total** | **about $8.50–10.50**, ceiling $14 |
 
 2015 alone is about $1. New storage is about $1.15 a month. The transfer price is the list price and is not yet checked against a bill.
+
+### Run, 2015
+
+Approved by the user on 16 December 2026 with the cost above. Every Batch job here is in `europe-west1`: status `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`, cancel `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`.
+
+- **Transfer** `transferJobs/cropland-2015-v4-seed`, started 14:35 UTC on 16 December 2026.
+  - operation: `transferOperations/transferJobs-cropland-2015-v4-seed-145562848123528952`
+  - status: `gcloud transfer operations describe <operation> --project=nature-watch-387210`
+  - cancel: `gcloud transfer operations cancel <operation> --project=nature-watch-387210`
+  - output: `gs://nature-watch-scratch-west1/seeds/cropland/glad/2015/v1/`
+  - result: 223 files, 5,131,565,335 bytes, in 61 s. The manifest is stored beside the sprout.
+- **Sprout** `sprout-cropland-2015-v4`, 223 tasks, 8 at a time, spot `e2-standard-2`, submitted 14:37 UTC. Output: `gs://nature-watch-bucket/sprouts/cropland/2015/v2/tiles/`.

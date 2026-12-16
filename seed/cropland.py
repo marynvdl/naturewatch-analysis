@@ -937,6 +937,7 @@ def command_transfer(recipe: dict, work: Path) -> None:
     upload(tsv_path, list_object)
     created = create_transfer_job(recipe, list_object)
     print(json.dumps(created, indent=2), flush=True)
+    gcloud(["transfer", "jobs", "run", transfer_job_name(recipe)])  # a job with no schedule does not start by itself
     print(f"submitted {created.get('name', transfer_job_name(recipe))}", flush=True)
     print(f"url list {list_object}", flush=True)
     print(f"destination {destination}", flush=True)
