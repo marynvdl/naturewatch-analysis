@@ -664,3 +664,20 @@ Approved by the user on 16 December 2026 with the cost above. Scratch is `gs://n
 | Kept for updates | `gs://nature-watch-bucket/tiles/cropland/2024/v4/`: 302 shard records and 302 root tiles, 40,767,563 bytes of root tiles |
 | Cost | about $0.80–1.00 at list prices: 17.5 machine-hours of `e2-standard-2` with disk, 0.15 of `e2-standard-4`, and about 9 GiB of transfers at $0.02. Not yet checked against the bill (Crop Years task 02) |
 | Left over | no virtual machine. The shards, the code and the copy of the sprout are deleted |
+
+## Version 4 for 2015–2023 (Crop Years task 02)
+
+The same build as 2024 version 4, with the same corrections snapshot. It covers every year, so each year has the same 12 corrected shards. `--parallelism` on `submit` sets the number of shard machines, at most 8.
+
+### Expected cost, written 16 December 2026 before the run
+
+| Nine years, seed to tiles | |
+| --- | ---: |
+| Source download (Storage Transfer) | $0 |
+| Sprouts, spot `e2-standard-2` at $0.03–0.04 an hour | $1.00–1.30 |
+| Tiles, about 158 machine-hours of spot `e2-standard-2` with disk, and nine merges | $5.60–7.40 |
+| Transfers and replication, about 8 GiB a year at $0.02 | about $1.45 |
+| Temporary storage, about 95 GiB for a few days | about $0.30 |
+| **Total** | **about $8.50–10.50**, ceiling $14 |
+
+2015 alone is about $1. New storage is about $1.15 a month. The transfer price is the list price and is not yet checked against a bill.

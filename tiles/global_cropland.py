@@ -787,6 +787,7 @@ def job_name(recipe: dict, kind: str, pilot: int | None = None) -> str:
 
 def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: bool, dest: str | None = None,
     scratch: str | None = None, sources: str | None = None, compare_with: str | None = None,
+    parallelism: int = SHARD_SHAPE["parallelism"],
 ) -> None:
     recipe = cropland.load_recipe(recipe_path)
     require_contract(recipe)
@@ -813,7 +814,7 @@ def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: 
         config = batch_job(prefix, SHARD_SHAPE, shard_command.replace("shard --", f"shard --index {pilot} --"), 1, wheel, "pilot")
         name = job_name(recipe, "shards", pilot)
     else:
-        config = batch_job(prefix, SHARD_SHAPE, shard_command, len(plan), wheel, "shards")
+        config = batch_job(prefix, {**SHARD_SHAPE, "parallelism": parallelism}, shard_command, len(plan), wheel, "shards")
         name = job_name(recipe, "shards")
     (work / "recipe.json").write_text(json.dumps(recipe) + "\n")
     config_path = work / f"{name}.json"
@@ -887,12 +888,16 @@ def main() -> None:
     parser.add_argument("--scratch", help="submit, shard, merge: prefix for code and shards, instead of nature-watch-bucket/scratch")
     parser.add_argument("--compare-with", help="merge: an earlier archive. Publish only if every tile from zoom 5 up that no correction touches is the same")
     parser.add_argument("--dest", help="merge: write the archive here instead of tiles.path, to check it before it is published")
+    parser.add_argument(
+        "--parallelism", type=int, choices=range(1, SHARD_SHAPE["parallelism"] + 1), default=SHARD_SHAPE["parallelism"],
+        help="submit: shard machines at once",
+    )
     args = parser.parse_args()
     recipe = cropland.load_recipe(args.recipe)
     if args.command == "plan":
         command_plan(recipe)
     elif args.command == "submit":
-        command_submit(args.recipe, args.pilot, args.merge, args.approved, args.dest, args.scratch, args.sources, args.compare_with)
+        command_submit(args.recipe, args.pilot, args.merge, args.approved, args.dest, args.scratch, args.sources, args.compare_with, args.parallelism)
     elif args.command == "local":
         only = set(args.only.split(",")) if args.only else None
         command_local(recipe, args.sources, args.work, args.top_zoom or recipe["tiles"]["max_zoom"], only)
