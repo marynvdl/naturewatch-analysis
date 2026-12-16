@@ -284,6 +284,15 @@ def test_heights_in_feet_and_hand_values(con, tmp_path):  # Oroville and Mobayi-
     assert (index["osm:w1"]["since"], index["osm:w1"]["barrier"]) == (1989, "partial")
 
 
+def test_south_africa_takes_the_openstreetmap_name_first(con, tmp_path):  # Gariep Dam
+    for place, lon, name in (("ZAF", 30.0, "Gariep Dam"), (None, 50.0, "Zqx Dam")):
+        folder = tmp_path / str(place)
+        folder.mkdir()
+        _, rows, _ = merged(con, folder, [block_row("gdw:7", lon=lon, osm_name="Gariep Dam", names=["Gariep Dam"],
+                                                    gdw_type="Dam")], [])
+        assert (rows["gdw:7"]["iso3"], rows["gdw:7"]["name"]) == (place, name)
+
+
 def test_tile_features_are_slim(con, tmp_path):
     con.execute("""CREATE TEMP TABLE idx AS SELECT * FROM (VALUES
         ('gdw:7', 30.0, -25.0, 11, 0.02, 1937, 'full', true),

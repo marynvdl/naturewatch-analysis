@@ -60,6 +60,9 @@ FIELD_ORDER = {
     "owner": (*REGISTERS, "wikidata"),
     "wikipedia": ("wikidata",),
 }
+# Global Dam Watch holds many former names in South Africa, such as Hendrik Verwoerd for Gariep. Chosen by the user on
+# 16 December 2026; elsewhere OpenStreetMap often names a part of the dam, or writes another script.
+COUNTRY_NAME_ORDER = {"ZAF": ("osm", "gdw", *REGISTERS, "wikidata")}
 OSM_TYPES = {"n": "node", "w": "way", "r": "relation"}
 MAX_HEIGHT_M = 336.0  # Rogun, 335 m, is the tallest dam under construction
 MAX_DEPTH_M = 300.0  # capacity over reservoir area; past it the two are not of the same reservoir
@@ -73,7 +76,7 @@ HAND_VALUES = HERE.parent / "cookbook" / "dam-values.csv"  # checked by hand, be
 GENERIC_NAMES = {
     "dam", "dams", "dam wall", "farm dam", "reservoir", "reservoirs", "pond", "weir", "lake", "barrage", "presa", "represa",
     "embalse", "barragem", "açude", "damm", "stausee", "unknown", "unnamed", "no name", "n/a", "none", "سد", "水库", "水坝",
-    "水池", "水庫", "大坝", "ダム", "댐", "저수지", "บ่อ", "göl", "gölet", "baraj",
+    "spillway", "水池", "水庫", "大坝", "ダム", "댐", "저수지", "บ่อ", "göl", "gölet", "baraj",
 }
 NO_VALUE = {"unknown", "unk", "n/a", "na", "none", "not available", "not known", "private", "-"}
 INITIALS = {"US", "USA", "USDA", "USACE", "USBR", "USFS", "USFWS", "FS", "FWS", "BLM", "BIA", "BOR", "DOI", "NPS", "NRCS", "TVA",
@@ -273,7 +276,7 @@ def read_rows(con, sql: str, params=None) -> list[dict]:
 
 
 def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", gdw: Path = GDW,
-          hand: Path = HAND_VALUES, name_order: tuple[str, ...] = FIELD_ORDER["name"]) -> dict:
+          hand: Path = HAND_VALUES) -> dict:
     started = time.perf_counter()
     con = model.connect()
     out.mkdir(parents=True, exist_ok=True)
@@ -373,6 +376,7 @@ def merge(block_dirs: list[Path], out: Path, sources: Path = DATA / "sources", g
             d["barrier"] = fixed["barrier"]["value"]
         row = {"dam_id": dam_id, "since": since, "before_year": before, "year_source": SOURCE_IDS.get(source),
                "year_url": url, "barrier": d["barrier"], "iso3": iso3.get(dam_id)}
+        name_order = COUNTRY_NAME_ORDER.get(iso3.get(dam_id), FIELD_ORDER["name"])
         for field, order in (FIELD_ORDER | {"name": name_order}).items():
             row[field] = next((offered[s][field] for s in order if offered.get(s, {}).get(field) not in (None, "")), None)
         names = {n for n in d["names"] if proper_name(n)} | {offered[s]["name"] for s in offered if offered[s].get("name")}

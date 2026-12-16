@@ -101,7 +101,8 @@ barrier:
     unknown: the rest.
 card:
   # Chosen by the user on 14 December 2026. A value is the first source that has one, in the order dams/merge.py
-  # FIELD_ORDER gives: the name from Global Dam Watch, OpenStreetMap, the registers, then Wikidata; the rest from the
+  # FIELD_ORDER gives: the name from Global Dam Watch, OpenStreetMap, the registers, then Wikidata (in South Africa
+  # OpenStreetMap first, since Global Dam Watch holds former names there); the rest from the
   # registers, then Global Dam Watch, OpenStreetMap and Wikidata.
   fields: [name, other_names, river, country, year, year_source, year_url, barrier, height_m, capacity_mcm,
              power_mw, main_use, operator, owner, wikipedia]
