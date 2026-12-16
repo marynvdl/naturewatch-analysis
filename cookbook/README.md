@@ -241,7 +241,7 @@ How the ranges were made:
 
 One-off compute is about $0.45–0.75, and storage about $0.10–0.15 a month.
 
-## dam-records-v1 (draft)
+## dam-records-v1
 
 `recipes/dam-records-v1.yaml` names one record per dam, reservoir first, with its year, the year's source and the barrier class. It reads the dams of `dams-2026-10-v3` and the free year sources. The sample, the rules and the checks are in [`dams/README.md`](../dams/README.md).
 
@@ -263,4 +263,29 @@ How the ranges were made:
 - **Tiles.** The v3 water tiles ran in about 40 minutes for $0.07–0.21; v4 drops the copied attributes and adds one point per dam.
 - **Global Surface Water.** The Kruger window took 2 hours 6 minutes for 38 tiles of about 13 MB, about 65 KB a second. The time is the JRC server, so parallel downloads only help if it allows them.
 
-One-off compute for task 02 is about $0.12–0.31. Global Surface Water, if it comes back from Deferred, is about $3–8 through the JRC tiles, or nothing through Earth Engine once a project is registered.
+One-off compute for task 02 is about $0.12–0.31.
+
+### Revised cost, written 15 December 2026 after the pilots
+
+The six South Africa blocks hold 26,644 dams, 2.4% of the world's. The records pilot ran in 85 s on a spot `e2-standard-4` (77 s of blocks and fetch, peak 1.4 GB). The tiles pilot ran in 31 s on a spot `e2-standard-8`, for a 16 MB archive. The three pilot jobs, two of which failed in seconds, cost under $0.01.
+
+| Step | Scaled from the pilot | Machine and time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- | --- |
+| Records | 342 blocks in 20 tasks, 5–23 a task. The pilot's 77 s × 41, more where streams are denser, plus about 1 minute to start each task | spot `e2-standard-4`, 1–2.5 task-hours, about 10–20 minutes of wall time | about $0.07–0.18 | under 0.1 GB of records; the block shapes go to scratch | under $0.01 |
+| Load | the pilot's 3,141 rows × 41 is about 130,000 rows; the pilot took 1.0 MB of table, so about 40–60 MB | the laptop | $0 | in the database's 4.1 GB | no change to the plan |
+| Tiles v4 | the pilot's 16 s of read and Tippecanoe × 41, with the low zooms dropping more | one spot `e2-standard-8`, 15–40 minutes | about $0.04–0.10 | 0.5–1.5 GB, against 1.5–4 GB before | about $0.01–0.03 |
+
+One-off compute for task 02 is now about $0.11–0.28, against $0.12–0.31 before. Global Surface Water, if it comes back from Deferred, is about $3–8 through the JRC tiles, or nothing through Earth Engine once a project is registered.
+
+### Actual cost, 15 December 2026
+
+From machine time at the rates of the Water runs, not from the bill.
+
+| Step | Machine time | Compute | Stored | Storage a month |
+| --- | --- | --- | --- | --- |
+| Records | 2.07 task-hours of work on spot `e2-standard-4`, plus start-up | about $0.15 | 80,709,912 bytes | under $0.01 |
+| Load | the laptop | $0 | 49,332,224 bytes in the database | no change to the plan |
+| Tiles v4, deleted the same day | 0.28 hours on one spot `e2-standard-8` | about $0.04 | none | $0 |
+| Tiles v5 | 0.29 hours on one spot `e2-standard-8` | about $0.04 | 859,020,710 bytes | about $0.02 |
+
+With the pilots, one-off compute for task 02 was about $0.24.

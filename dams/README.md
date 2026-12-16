@@ -202,3 +202,146 @@ An undated dam shows in every year of the 2016–2025 timeline, as a dam built b
 ## Table size
 
 A `dams` row is kept for a dam with a name, a year or Global Dam Watch data: Kruger 134 of 444 (30%), Orange 57 of 490 (12%), Laos 56 of 1,858 (3%), South Africa blocks 3,132 of 26,642 (12%). The v3 archive holds about 1.56 million dam and reservoir shapes, or about 1.1 million dams at the South Africa ratio of 0.73 dams a shape. With every Global Dam Watch dam (41,145), the named OpenStreetMap dams (5% in the South Africa blocks) and the 3,551 Wikidata names, the table holds about 100,000 rows (60,000–200,000), about 50 MB with its indexes at about 0.5 KB a row. A row for every dam would be about 1.1 million rows, about 300 MB.
+
+## Task 02: records, the `dams` table and the v4 tiles
+
+The task file is `../naturewatch-app/docs/tasks/task-02-dam-records-tiles-v4.md`. The rules are in `cookbook/recipes/dam-records-v1.yaml`.
+
+```
+python dams/sources.py prepare --upload                 # the year sources as Parquet, and the countries, to seeds/dams/sources/
+python dams/records.py kruger                           # one window's block records, on the laptop (no stream read
+                                                        # unless data/water/basewater/<window>.parquet is there)
+python dams/merge.py data/dams/records/kruger data/dams/records/orange --out data/dams/merged/windows
+python dams/tiles.py kruger                             # a window's v4 archive from those, to data/dams/tiles/
+python dams/render.py tiles data/dams/tiles/water-kruger.pmtiles --bbox 31.55 -25.55 31.95 -25.3 --zoom 10
+python dams/batch.py submit records --pilot 30S_030E [--approved]
+python dams/batch.py records --pilot                    # totals of the block records
+python dams/batch.py merge --pilot                      # dams/merge.py on this computer, then uploads the merged files
+python dams/batch.py submit tiles --pilot [--approved]
+python dams/load.py counts|load|check [--pilot]         # DATABASE_URL (local stack by default) or SUPABASE_ACCESS_TOKEN
+```
+
+**Steps.**
+- `records.py` runs per 10° block. It applies the task 01 rules (`model.py`, `barrier.py`, `match.py`) to the block's v3 dam rows, as `water/tiles.py` writes them. Before the stream test, it reads the Overture `base/water` stream and river lines that meet the block's wall-less OpenStreetMap reservoirs.
+- `merge.py` joins the blocks:
+  - A dam in two blocks becomes one.
+  - Matches by position go to the nearest dam.
+  - South Africa's register is matched by name inside South Africa.
+  - The year order is applied, and each card value is taken from the first source that has it.
+  - Natural Earth gives each dam its `iso3`.
+- `tiles.py` writes the slim archive.
+- `load.py` replaces the table's rows in one transaction. It connects through naturewatch-app's `supabase/import_wdpa.py`.
+
+**Prepared sources** (`gs://nature-watch-bucket/seeds/dams/sources/`, 14 December 2026, 14,268,618 bytes):
+
+| File | Rows | With a year | With a position |
+|---|---|---|---|
+| `wikidata.parquet` | 111,714 | 12,168 | 111,714 |
+| `register_us.parquet` | 92,545 | 73,605 | 92,545 |
+| `register_no.parquet` | 3,172 | 2,868 | 3,172 |
+| `register_za.parquet` | 5,710 | 4,578 | 0 |
+| `countries.parquet` | 258 Natural Earth 1:10m countries, version 5.1.1, public domain | | |
+
+Five Wikidata items of task 01 have no readable coordinate and are left out.
+
+**Windows on the laptop.** The block records give the task 01 counts:
+- Kruger: 444 dams; 319 full, 2 partial, 17 offstream and 106 unknown; 28 Wikidata matches.
+- Orange: 490 dams; 223 full, 2 partial, 10 offstream and 255 unknown; 4 Wikidata matches.
+
+Their merge holds 934 dams and 194 table rows. Loaded into the local stack, it passed `check`: 81,920 bytes, `anon` reads and cannot write.
+
+**Records pilot.** Approved with the task file: the six South Africa blocks of the task 01 sample in one task on spot `e2-standard-4`. Submitted on 14 December 2026 at 14:03 UTC as `dams-2026-10-records-pilot-30s-010e-and-5-202612141400`. It writes to `gs://nature-watch-bucket/scratch/dams/pilot/records/blocks/` and `gs://nature-watch-bucket/scratch/dams/pilot/blocks/`.
+
+It failed in 9 s, before it read any data: `water/tiles.py` imports `tiles/pyramid.py`, which needs `pmtiles`, and the GDAL image has no `pmtiles`. Both jobs now run on the places Tippecanoe image. Resubmitted at 14:43 UTC as `dams-2026-10-records-pilot-30s-010e-and-5-202612141443`.
+
+```
+gcloud batch jobs describe dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-pilot-30s-010e-and-5-202612141443 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+The second run SUCCEEDED in 85 s; the blocks took 68 s, 9 of them fetching seeds, at a peak of 1.36 GB. It read 259,021 stream and river lines. Against the task 01 sample of the same blocks (Dam id, Barrier, Years and properties, Table size above):
+
+| | Task 01 sample | Pilot |
+|---|---|---|
+| dams | 26,642 | 26,644 after the merge (26,646 block rows; 2 dams in two blocks) |
+| full, partial, offstream, unknown | 8,690, 27, 583, 17,342 (no stream lines read) | 10,281, 27, 583, 15,753: 1,591 wall-less reservoirs meet a stream or river |
+| Wikidata matches | 348 | 348 |
+| South Africa register matches | 657 | 662, now with Global Dam Watch names too; 475 ambiguous |
+| table rows | 3,132 | 3,141 (58,511 bytes of Parquet) |
+| dated | 1,148 | 1,145, and 133 "built before" |
+| points by last zoom 9–13 | 3,369; 5,759; 11,097; 2,637; 3,780 | 3,369; 5,759; 11,097; 2,637; 3,782 |
+
+Years by source in the pilot: the South Africa register 617, Global Dam Watch 495, OpenStreetMap 17 and Wikidata 16. Three are after 2016. The merged files are in `gs://nature-watch-bucket/scratch/dams/pilot/records/`. In the local stack, `load` wrote the 3,141 rows in 0.2 s and `check` passed: 1,032,192 bytes, `anon` reads and cannot write.
+
+**Tiles pilot.** A first submission, `dams-2026-10-tiles-pilot-202612141513`, planned 0 blocks: the plan read the full run's records instead of the pilot's. It was deleted before it ran, and the plan was fixed. Resubmitted as `dams-2026-10-tiles-pilot-202612141515`: 1 task, the 6 pilot blocks, spot `e2-standard-8`. It writes `gs://nature-watch-bucket/scratch/dams/pilot/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141515 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+It failed in 13 s: `import tiles` in the job found the repo's `tiles/` folder, not `dams/tiles.py`. `dams/batch.py` now loads the file by its path. Resubmitted as `dams-2026-10-tiles-pilot-202612141653`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-pilot-202612141653 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+It succeeded: 31 s on the machine, 16:57 UTC. 16,047,241 bytes, zooms 2–13. Features: 35,907 in `dams` (26,644 points and the walls from zoom 10), 25,115 reservoirs, 26,518 works. The feature read took 6.5 s, Tippecanoe 9.5 s, peak 0.34 GB. The largest tile is 126,256 bytes at zoom 8 and under 5 KB at zoom 13. Kruger renders from the archive are `data/dams/renders/tiles-water-z7.png`, `-z10.png` and `-z13.png`: the undated dams are blue and the dated ones orange.
+
+**Records, all blocks.** Approved by the user on 15 December 2026 with the revised cost. Submitted at 07:41 UTC as `dams-2026-10-records-202612150739`: 20 tasks, 342 blocks (5–23 a task), spot `e2-standard-4`. It writes `gs://nature-watch-bucket/seeds/dams/records/2026-10/v1/blocks/` and the block shapes to `gs://nature-watch-bucket/scratch/dams/blocks/`.
+
+```
+gcloud batch jobs describe dams-2026-10-records-202612150739 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-records-202612150739 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+**Hosted table.** `supabase db push --linked` applied `20261214120000_dams.sql` on 15 December 2026 after a dry run that listed only it. The hosted `dams` table is empty, with its five sources; anon can read it and cannot insert.
+
+The records job succeeded: 20 tasks in 21 min 32 s, 2.07 task-hours of block work and fetch, peak 5.3 GB. The slowest block, `50N_020E`, took 493 s. It read 24,715,932 streams; 99,602 dams have a wall that crosses one.
+
+**Merge, all blocks.** `python dams/batch.py merge` on the laptop: 39 minutes, 163 s of it the merge and the rest the block downloads, one file at a time. 290 of the 342 blocks hold dams.
+
+| | All blocks |
+| --- | --- |
+| Dams | 1,340,798 (80 in two or more blocks) |
+| Rows for the table | 257,249, 5,712,555 bytes |
+| Barrier full / partial / offstream / unknown | 363,292 / 2,038 / 9,379 / 966,089 |
+| Dams with `since` / `before_year` | 67,327 / 2,369 |
+| `since` by source | US 48,937, Global Dam Watch 10,966, Wikidata 4,122, Norway 1,574, OpenStreetMap 1,111, South Africa 617 |
+| `since` after 2016 | 484 |
+| Points by last zoom 9 / 10 / 11 / 12 / 13 | 134,315 / 157,267 / 275,252 / 257,388 / 516,576 |
+
+**Hosted load, 15 December 2026.** `dams/load.py load` put 257,249 rows in the hosted table in 78 s. `check` passed: the rows, years by source and barrier classes match the file, the table is 49,332,224 bytes, anon reads a row with its source title and cannot insert. The estimate was about 130,000 rows and 40–60 MB.
+
+**Tiles, all blocks.** Submitted at 08:55 UTC as `dams-2026-10-tiles-202612150853`: 1 task, 342 blocks, spot `e2-standard-8`. It writes `gs://nature-watch-tiles/water/2026-10/v4/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-202612150853 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+It succeeded: 16 min 44 s, 868,254,955 bytes, zooms 2–13, peak 1.3 GB. The feature read took 295 s and Tippecanoe 669 s. Features: 1,612,599 in `dams` (1,340,798 points and the walls), 1,242,558 reservoirs, 2,463,058 works. The public Range request returns 206 with the immutable cache header.
+
+**Zoom 7 is incomplete.** The largest zoom 7 tile reached 497,037 bytes, and `--drop-densest-as-needed` dropped dots across the whole zoom to stay under 500 KB. The pilot was too small to show it. Distinct dams with a point, counted with `tippecanoe-decode`:
+
+| Zoom | Dams with a point | Expected | Global Dam Watch dams among them |
+| --- | --- | --- | --- |
+| 6 | 41,145 | 41,145 | 41,145 |
+| 7 | 730,863 | 1,340,798 | 35,436 of 41,145 |
+| 8 | 1,340,798 | 1,340,798 | 41,145 |
+
+In the Kruger tile, zoom 7 also lost 20 of 481 reservoirs and 56 of 839 works lines; zooms 8–13 match the pilot. The densest zoom 7 tile (72/40) would hold 60,803 dots.
+
+The archive's `strategies` metadata confirms that zoom 7 is the only zoom that dropped features: 1,428,519 of them, from a tile that would have been 828,854 bytes.
+
+**Tiles v5.** The user approved a rebuild with the small OpenStreetMap dots from zoom 8 (`osm_dot_min_zoom`), and deleting v4 once v5 passes. It has a new path because v4 is served with a one-year cache. Submitted at 13:20 UTC on 15 December 2026 as `dams-2026-10-tiles-202612151318`: 1 task, 342 blocks, spot `e2-standard-8`. It writes `gs://nature-watch-tiles/water/2026-10/v5/water.pmtiles`.
+
+```
+gcloud batch jobs describe dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210
+gcloud batch jobs delete dams-2026-10-tiles-202612151318 --location=europe-west1 --project=nature-watch-387210   # cancel
+```
+
+It succeeded: 17 min 38 s, 859,020,710 bytes, zooms 2–13, the same feature counts as v4, peak 1.3 GB. `strategies` shows no dropped features at any zoom, and the largest zoom 7 tile is 136,167 bytes. Distinct dams with a point: 41,145 at zoom 6, 41,145 at zoom 7 (every Global Dam Watch dam) and 1,340,798 at zoom 8. The Kruger renders `tiles-water-v5-z10.png` and `-z13.png` are identical to v4's; zoom 7 shows the Global Dam Watch dots and the reservoirs. The Range check passed.
+
+On 15 December 2026 v4 and `gs://nature-watch-bucket/scratch/dams/` were deleted, and no Batch job was left running. The scratch held the block shapes, so a later tiles build must first run the records job again (about $0.15).

@@ -1,12 +1,26 @@
-# Hand-edited catalog for the dam records of the Dam Years parcel (task 01, sample, in naturewatch-app).
-# DRAFT until task 02 builds it. The rules are the task 01 proposals as the user chose them on 14 December 2026.
-# One record per dam, reservoir first, with its year, the year's source and the barrier class. Task 02 builds the
-# records globally, loads them into the Supabase `dams` table and writes the slim v4 tiles. dams/README.md holds the
-# counts, the hand checks and the renders; dams/*.py read nothing from this file yet.
+# Hand-edited catalog for the dam records of the Dam Years parcel (naturewatch-app docs/parcels/dam-years.md).
+# Task 01 sampled the rules, chosen by the user on 14 December 2026; task 02 builds them globally (dams/batch.py),
+# loads the rows into the Supabase `dams` table (dams/load.py) and writes the slim v5 Water tiles.
+# One record per dam, reservoir first, with its year, the year's source and the barrier class. dams/README.md holds the
+# counts, the hand checks and the renders.
 id: dam-records-v1
 title: Dam records, years and barriers, from dams-2026-10-v3 and free year sources
-status: draft
 from: dams-2026-10-v3
+with: water-works-2026-10-v1  # its rows go into the v5 archive unchanged, a weir with barrier partial
+inputs:
+  # The dams-2026-10-v3 seeds (water, infrastructure, Global Dam Watch) and these:
+  streams: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=base/type=water/  # stream and river lines, read per block for the barrier
+  sources: gs://nature-watch-bucket/seeds/dams/sources/  # dams/sources.py prepare: one Parquet file per source, and the countries
+records:
+  path: gs://nature-watch-bucket/seeds/dams/records/2026-10/v1/
+  # blocks/<block>/{dams,matches}.parquet and <block>.json per block; dams.parquet (the table rows),
+  # index.parquet (every dam: point, point_max_zoom, since, barrier, named) and summary.json from dams/merge.py.
+  table: public.dams  # naturewatch-app supabase/migrations/20261214120000_dams.sql
+countries:
+  name: Natural Earth 1:10m Admin 0 Countries 5.1.1
+  url: https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/
+  licence: public domain
+  # A dam's iso3 is the ISO_A3_EH of the country that holds its point.
 sources:
   gdw:
     name: Global Dam Watch database v1.0
@@ -64,6 +78,7 @@ point:
 year:
   # National registers come before Global Dam Watch: chosen by the user on 12 December 2026, after the South Africa
   # register dated the first construction where GRanD often dates a raising (Buffelspoort 1937 against 1979).
+  # The edit comes with task 04. With no year, a Global Dam Watch PRE_YEAR is stored as before_year.
   order: [edit, register_za, register_us, register_no, gdw, osm, wikidata]
   match:
     name_km: 5.0
@@ -84,6 +99,26 @@ barrier:
       reservoir without a wall that meets a stream or river line.
     unknown: the rest.
 card:
-  # Chosen by the user on 14 December 2026.
+  # Chosen by the user on 14 December 2026. A value is the first source that has one, in the order dams/merge.py
+  # FIELD_ORDER gives: the name from Global Dam Watch, OpenStreetMap, the registers, then Wikidata; the rest from the
+  # registers, then Global Dam Watch, OpenStreetMap and Wikidata.
   fields: [name, other_names, river, country, year, year_source, year_url, barrier, height_m, capacity_mcm,
              power_mw, main_use, operator, owner, wikipedia]
+  # A row is kept for a dam with a name, a year or Global Dam Watch data.
+tiles:
+  # Version 5 of the Water archive. Version 4 had the small dots from zoom 7, where Tippecanoe dropped 46% of them to
+  # stay under its tile size limit (dams/README.md). Version 3 stays published until the catalog moves (Dam Years task 03).
+  path: gs://nature-watch-tiles/water/2026-10/v5/water.pmtiles
+  scheme: pmtiles
+  format: mvt
+  min_zoom: 2
+  max_zoom: 13
+  layers:
+    # One point per dam, from min_zoom for a Global Dam Watch dam and from osm_dot_min_zoom for the rest, to its
+    # point_max_zoom. Walls from wall_min_zoom. Points and walls carry dam_id, since, barrier and named; a point also
+    # area_km2; a wall without a row also kind and source.
+    dams: {osm_dot_min_zoom: 8, wall_min_zoom: 10}
+    # Every zoom, with dam_id, since, barrier, named and the reservoir's area_km2.
+    reservoirs: {}
+    # As water-works-2026-10-v1's tiles: kind, then the card. A weir also carries barrier partial.
+    works: {barrier: {weir: partial}}

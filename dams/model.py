@@ -59,6 +59,63 @@ def area_threshold_km2(zoom: int, lat: float = 0.0) -> float:
     return (POINT_PX * metres_per_px(zoom, lat)) ** 2 / 1e6
 
 
+PLACED_RANK = {"reservoir": 0, "wall": 1, "gdw_point": 2}
+
+
+def dam_points(rows) -> list[dict]:
+    """One record per dam from its shapes, given as (dam_id, role, wkb, area_km2, length_m): the counts, the total
+    reservoir area, and one point. The point is the largest reservoir's pole of inaccessibility, else the longest
+    wall's middle, else the Global Dam Watch point. `size` (the area, else the length) lets a merge of the same dam
+    from two blocks keep the better point."""
+    import shapely.ops
+    from shapely import wkb as swkb
+
+    dams: dict[str, dict] = {}
+    for dam_id, role, geom, area, length in rows:
+        d = dams.setdefault(dam_id, {"dam_id": dam_id, "reservoirs": 0, "walls": 0, "points": 0, "area_km2": 0.0,
+                                     "_res": None, "_wall": None, "_pt": None})
+        g = swkb.loads(bytes(geom))
+        if role == "reservoir":
+            d["reservoirs"] += 1
+            d["area_km2"] += area or 0
+            if d["_res"] is None or (area or 0) > d["_res"][0]:
+                d["_res"] = (area or 0, g)
+        elif role == "wall":
+            d["walls"] += 1
+            if d["_wall"] is None or (length or 0) > d["_wall"][0]:
+                d["_wall"] = (length or 0, g)
+        else:
+            d["points"] += 1
+            d["_pt"] = g
+    records = []
+    for d in dams.values():
+        if d["_res"] is not None:
+            shape = d["_res"][1]
+            polys = [p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and not p.is_empty]
+            if polys:
+                poly = max(polys, key=lambda p: p.area)
+                tolerance = max(math.sqrt(poly.area) / 200, 1e-6)
+                point = shapely.ops.polylabel(poly, tolerance)
+            else:
+                point = shape.representative_point()
+            placed, size = "reservoir", d["_res"][0]
+        elif d["_wall"] is not None:
+            wall = d["_wall"][1]  # mostly a line; some walls are mapped as an area or a node
+            if wall.geom_type == "MultiLineString":
+                wall = max(wall.geoms, key=lambda p: p.length)
+            point = wall.interpolate(0.5, normalized=True) if wall.geom_type == "LineString" else wall.representative_point()
+            placed, size = "wall", d["_wall"][0]
+        else:
+            point, placed, size = d["_pt"], "gdw_point", 0.0
+        area = round(d["area_km2"], 4) if d["reservoirs"] else None
+        records.append({
+            "dam_id": d["dam_id"], "reservoirs": d["reservoirs"], "walls": d["walls"], "gdw_point": d["points"] > 0,
+            "area_km2": area, "placed": placed, "size": size, "lon": point.x, "lat": point.y,
+            "point_max_zoom": point_max_zoom(area, point.y),
+        })
+    return records
+
+
 def features_path(name: str) -> Path:
     if name == "za":
         return DATA / "features" / "dams-za.parquet"
@@ -131,9 +188,6 @@ def ids_query(features: str) -> str:
 
 def build(name: str) -> dict:
     """Shapes with dam_id, and one row per dam with its point and counts."""
-    import shapely.ops
-    from shapely import wkb as swkb
-
     con = connect()
     out = DATA / "model"
     out.mkdir(parents=True, exist_ok=True)
@@ -146,49 +200,7 @@ def build(name: str) -> dict:
         SELECT dam_id, role, ST_AsWKB(geometry), ST_Area_Spheroid(geometry) / 1e6, ST_Length_Spheroid(geometry)
         FROM read_parquet('{shapes}')
     """).fetchall()
-    dams: dict[str, dict] = {}
-    for dam_id, role, geom, area, length in rows:
-        d = dams.setdefault(dam_id, {"dam_id": dam_id, "reservoirs": 0, "walls": 0, "points": 0, "area_km2": 0.0,
-                                     "_res": None, "_wall": None, "_pt": None})
-        g = swkb.loads(bytes(geom))
-        if role == "reservoir":
-            d["reservoirs"] += 1
-            d["area_km2"] += area or 0
-            if d["_res"] is None or area > d["_res"][0]:
-                d["_res"] = (area, g)
-        elif role == "wall":
-            d["walls"] += 1
-            if d["_wall"] is None or length > d["_wall"][0]:
-                d["_wall"] = (length, g)
-        else:
-            d["points"] += 1
-            d["_pt"] = g
-    records = []
-    for d in dams.values():
-        if d["_res"] is not None:
-            shape = d["_res"][1]
-            polys = [p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and not p.is_empty]
-            if polys:
-                poly = max(polys, key=lambda p: p.area)
-                tolerance = max(math.sqrt(poly.area) / 200, 1e-6)
-                point = shapely.ops.polylabel(poly, tolerance)
-            else:
-                point = shape.representative_point()
-            placed = "reservoir"
-        elif d["_wall"] is not None:
-            wall = d["_wall"][1]  # mostly a line; some walls are mapped as an area or a node
-            if wall.geom_type == "MultiLineString":
-                wall = max(wall.geoms, key=lambda p: p.length)
-            point = wall.interpolate(0.5, normalized=True) if wall.geom_type == "LineString" else wall.representative_point()
-            placed = "wall"
-        else:
-            point, placed = d["_pt"], "gdw_point"
-        area = round(d["area_km2"], 4) if d["reservoirs"] else None
-        records.append({
-            "dam_id": d["dam_id"], "reservoirs": d["reservoirs"], "walls": d["walls"], "gdw_point": d["points"] > 0,
-            "area_km2": area, "placed": placed, "lon": point.x, "lat": point.y,
-            "point_max_zoom": point_max_zoom(area, point.y),
-        })
+    records = dam_points(rows)
     dams_path = out / f"dams-{name}.parquet"
     lines = out / f"dams-{name}.jsonl"
     lines.write_text("".join(json.dumps(r) + "\n" for r in records))

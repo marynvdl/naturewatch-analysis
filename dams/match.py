@@ -377,6 +377,42 @@ def river_norm(name: str | None) -> str:
     return " ".join(w for w in norm(name).split() if w not in RIVER_WORDS)
 
 
+def za_by_name(register: list[dict], targets: list[dict], rivers: dict[str, str]) -> tuple[list[tuple], int, int]:
+    """South Africa's register rows ({no, name, river}) to dams ({dam_id, names} with normalised names) inside South
+    Africa, by name: a name that fits one dam and one row matches. Where it fits several, the register's river against
+    the Global Dam Watch river (`rivers`, river_norm'd) decides, else the row is ambiguous. A dam takes one row.
+    Returns ([(no, dam_id, how)], ambiguous, unmatched)."""
+    by_name: dict[str, list[str]] = {}
+    for t in targets:
+        for n in t["names"]:
+            by_name.setdefault(n, []).append(t["dam_id"])
+    row_count: dict[str, int] = {}
+    for r in register:
+        row_count[norm(r["name"])] = row_count.get(norm(r["name"]), 0) + 1
+    out, ambiguous, unmatched = [], 0, 0
+    used: set[str] = set()
+    for r in register:
+        key = norm(r["name"])
+        candidates = sorted(set(by_name.get(key, [])))
+        if not key or not candidates:
+            unmatched += 1
+            continue
+        how = "name"
+        if len(candidates) > 1 or row_count[key] > 1:
+            by_river = [c for c in candidates if rivers.get(c) and rivers[c] == river_norm(r["river"])]
+            if len(by_river) != 1:
+                ambiguous += 1
+                continue
+            candidates, how = by_river, "name+river"
+        dam_id = candidates[0]
+        if dam_id in used:
+            ambiguous += 1
+            continue
+        used.add(dam_id)
+        out.append((r["no"], dam_id, how))
+    return out, ambiguous, unmatched
+
+
 def register_za(name: str) -> dict:
     """South Africa's List of Registered Dams (no coordinates) against the za dam model inside South Africa, by name.
 
@@ -401,34 +437,12 @@ def register_za(name: str) -> dict:
     targets = [t for t in targets if t["dam_id"] in inside]
     rivers = {f"gdw:{gid}": river_norm(r) for gid, r in con.execute(
         f"SELECT GDW_ID, RIVER FROM read_parquet('{WATER / 'gdw-seed' / 'barriers.parquet'}') WHERE COUNTRY = 'South Africa'").fetchall()}
-    by_name: dict[str, list[str]] = {}
-    for t in targets:
-        for n in t["names"]:
-            by_name.setdefault(n, []).append(t["dam_id"])
-    row_count: dict[str, int] = {}
-    for r in rows:
-        row_count[norm(r[1])] = row_count.get(norm(r[1]), 0) + 1
     known = known_years(con, name)
-    out, ambiguous, unmatched = [], 0, 0
-    used: set[str] = set()
-    for no, dam_name, done, river, kind, height, capacity, purpose, owner, province in rows:
-        key = norm(dam_name)
-        candidates = sorted(set(by_name.get(key, [])))
-        if not key or not candidates:
-            unmatched += 1
-            continue
-        how = "name"
-        if len(candidates) > 1 or row_count[key] > 1:
-            by_river = [c for c in candidates if rivers.get(c) and rivers[c] == river_norm(river)]
-            if len(by_river) != 1:
-                ambiguous += 1
-                continue
-            candidates, how = by_river, "name+river"
-        dam_id = candidates[0]
-        if dam_id in used:
-            ambiguous += 1
-            continue
-        used.add(dam_id)
+    register = [{"no": i, "name": r[1], "river": r[3]} for i, r in enumerate(rows)]  # 3 register numbers repeat
+    found, ambiguous, unmatched = za_by_name(register, targets, rivers)
+    out = []
+    for i, dam_id, how in found:
+        no, dam_name, done, river, kind, height, capacity, purpose, owner, province = rows[i]
         year = re.search(r"(1[6-9]\d\d|20[0-2]\d)", done or "")
         k = known.get(dam_id, {})
         out.append({"dam_id": dam_id, "register_no": no, "name": dam_name, "how": how,
