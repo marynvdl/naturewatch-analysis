@@ -640,3 +640,13 @@ The snapshot holds 103 corrections, which touch 12 of the 302 shards.
 | **Total** | **about $0.95–1.20**, ceiling $2.50 |
 
 Storage of v4 is about $0.07 a month until v3 is deleted.
+
+### Run, 16 December 2026
+
+Approved by the user on 16 December 2026 with the cost above. Scratch is `gs://nature-watch-scratch-west1/tiles/cropland-2024-v4/`, in a private `europe-west1` bucket with deletion after 14 days and no soft delete. It also holds a copy of the sprout tiles. Crop Years task 02 removes the bucket.
+
+- **Pilot** `tiles-cropland-2024-v4-shards-pilot131`, shard `5-18-17` (35 corrections): succeeded, 391 s, peak 673,329,152 bytes, 5,461 tiles, 54,704,891 bytes, 22,274 source pixels cleared. Against the live version 3, 58 tiles changed, all of them under a correction, and no cell gained cropland. The root tile is 530,833 bytes compressed.
+- **Shards** `tiles-cropland-2024-v4-shards`, 302 tasks, 8 at a time, spot `e2-standard-2`. The pilot shard is skipped.
+  - status: `gcloud batch jobs describe tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
+  - cancel: `gcloud batch jobs delete tiles-cropland-2024-v4-shards --location=europe-west1 --project=nature-watch-387210`
+- **Merge** `tiles-cropland-2024-v4-merge`: submitted after every shard succeeds.
