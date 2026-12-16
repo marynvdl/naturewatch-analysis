@@ -57,7 +57,7 @@ WORK = ROOT / "data" / "buildings" / "batch"
 PARALLELISM = 16  # 32 CPUs across all regions (CPUS_ALL_REGIONS), two a machine; E2 allows only 24 in europe-west1
 CODE_FILES = (
     "buildings/batch.py", "buildings/tiles.py",
-    "tiles/cropland.py", "tiles/global_cropland.py", "tiles/pyramid.py", "tiles/shards.py", "tiles/transcode.py",
+    "tiles/cropland.py", "tiles/corrections.py", "tiles/global_cropland.py", "tiles/pyramid.py", "tiles/shards.py", "tiles/transcode.py",
 )
 SHAPES = {
     "tiles": {  # one shard a task: its block COGs and one root-to-leaf path of 512 px tiles in memory

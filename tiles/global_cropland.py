@@ -14,6 +14,9 @@ The recipe is the catalog and this file does not edit it. The layer maths
 A recipe whose tiles.resampling is share (cookbook/recipes/cropland-2024-v3.yaml, task 09b) builds the version 3
 archive: 512 px palette tiles, zoom 0 to 11, cropland/2024/v3. The shades, curve and solid zoom are in the recipe.
 
+A recipe with a `corrections` block (cookbook/recipes/cropland-2024-v4.yaml) clears cropland inside the approved
+corrections of its snapshot, on each shard's local rasters. The merge then keeps what a later update needs.
+
 `plan` and `local` start nothing billable. `submit` writes the job files and
 prints them; it calls gcloud only with --approved, after the expected cost has
 been approved. Colour stays in the client.
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import re
@@ -38,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 from osgeo import gdal  # noqa: E402
 
+import corrections  # noqa: E402
 import cropland  # noqa: E402
 import pyramid  # noqa: E402
 import transcode  # noqa: E402
@@ -49,8 +54,8 @@ SHARD_ZOOM = 5
 CODE_VERSION = "1"
 CLASS_RESAMPLINGS = ("max", "q3", "q2", "nearest")
 CACHE_CONTROL = "public, max-age=3600"  # what the version 1 tile objects serve
-CACHE_CONTROL_V3 = "public, max-age=31536000, immutable"
-CODE_FILES = ("cropland.py", "pyramid.py", "transcode.py", "global_cropland.py", "verify_v3.py")
+CACHE_CONTROL_SHARE = "public, max-age=31536000, immutable"
+CODE_FILES = ("cropland.py", "corrections.py", "pyramid.py", "transcode.py", "global_cropland.py", "verify_v3.py", "compare_versions.py")
 SHARE_TILE_SIZE = cropland.SHARE_TILE_SIZE  # version 3 (task 09b): the recipe sets the shades, the curve and the solid zoom
 SHARD_SHAPE = {
     "machine": "e2-standard-2",
@@ -126,21 +131,49 @@ def make_plan(recipe: dict, only: set[str] | None = None) -> list[dict]:
     return pyramid.plan_shards(cells_of(recipe, only), SHARD_ZOOM, cropland.tiles_covering)
 
 
-def config_of(recipe: dict, contract: dict) -> dict:
+def config_of(recipe: dict, contract: dict, touching: list[corrections.Correction] | None = None) -> dict:
+    """Everything that changes a shard's bytes. With corrections, only the ones that touch the shard count.
+
+    A corrected recipe leaves its own id out, so the next version can keep a shard that no new correction touches.
+    """
     config = {
         "code": CODE_VERSION,
-        "recipe": recipe["id"],
         "resampling": contract["resampling"],
         "max_zoom": contract["max_zoom"],
         "shard_zoom": SHARD_ZOOM,
         "sprout": recipe["sprout"]["path"],
     }
+    if recipe.get("corrections"):
+        config["corrections"] = [item.digest for item in touching or []]
+    else:
+        config["recipe"] = recipe["id"]
     if contract["resampling"] == "share":  # an old shard is never reused after any of these change
         config.update(
             share_steps=contract["share_steps"], share_curve=contract["share_curve"],
             solid_zoom=contract["solid_zoom"], tile_size=contract["tile_size"],
         )
     return config
+
+
+def shard_bounds(shard: dict) -> pyramid.Bounds:
+    """Longitude and latitude bounds of a tile."""
+    side = 2 ** shard["z"]
+
+    def lat(row: int) -> float:
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * row / side))))
+
+    return shard["x"] / side * 360 - 180, lat(shard["y"] + 1), (shard["x"] + 1) / side * 360 - 180, lat(shard["y"])
+
+
+def load_corrections(recipe: dict, work: Path) -> list[corrections.Correction]:
+    """The recipe's snapshot, checked against its SHA-256, for the recipe's year. Empty without a corrections block."""
+    block = recipe.get("corrections")
+    if not block:
+        return []
+    local = work / "corrections.geojson"
+    if not (local.exists() and corrections.sha256(local.read_bytes()) == block["sha256"]):
+        copy(block["path"], local)
+    return corrections.load(local, block["sha256"], int(recipe["year"]))
 
 
 def scratch_prefix(recipe: dict) -> str:
@@ -222,7 +255,7 @@ def root_path(scratch: str, shard: dict) -> str:
 
 def save_root(root: "Share", scratch: str, shard: dict) -> None:
     local = Path("/tmp") / f"root-{os.getpid()}-{shard['id']}.npz"
-    np.savez(local, share=root.share, weight=root.weight.astype(np.float32), zoom=root.zoom)
+    np.savez_compressed(local, share=root.share, weight=root.weight.astype(np.float32), zoom=root.zoom)
     try:
         copy(local, root_path(scratch, shard))
     finally:
@@ -292,6 +325,10 @@ def layer(contract: dict, source: str):
     }
 
 
+def version_of(recipe: dict) -> str:
+    return re.search(r"/v(\d+)/", recipe["tiles"]["path"])[1]
+
+
 def archive_metadata(recipe: dict, contract: dict) -> dict:
     if contract["resampling"] == "share":
         return {
@@ -310,7 +347,8 @@ def archive_metadata(recipe: dict, contract: dict) -> dict:
             "tile_size": contract["tile_size"],
             "recipe": recipe["id"],
             "sprout": recipe["sprout"]["id"],
-            "version": "3",
+            "version": version_of(recipe),
+            **({"corrections_sha256": recipe["corrections"]["sha256"]} if recipe.get("corrections") else {}),
         }
     return {
         "name": "cropland class values",
@@ -334,14 +372,16 @@ def union(bounds: list[pyramid.Bounds]) -> pyramid.Bounds:
 
 def run_shard(
     recipe: dict, index: int, work: Path, scratch: str, sources: str | None, plan: list[dict] | None = None,
-    top_zoom: int | None = None,
+    top_zoom: int | None = None, fixes: list[corrections.Correction] | None = None,
 ) -> dict:
     """Build shard `index` of the plan. Skips when its record is current and its file is whole."""
     contract = require_contract(recipe)
     top = top_zoom or contract["max_zoom"]
     plan = plan if plan is not None else make_plan(recipe)
     shard = plan[index]
-    config = {**config_of(recipe, contract), "max_zoom": top}
+    fixes = load_corrections(recipe, work) if fixes is None else fixes
+    touching = corrections.touching(fixes, shard_bounds(shard))
+    config = {**config_of(recipe, contract, touching), "max_zoom": top}
     digest = pyramid.config_digest(config)
     file_path, record_path = shard_paths(scratch, shard)
     record = read_json(record_path)
@@ -354,8 +394,15 @@ def run_shard(
         return record
     tiles_path = sources or recipe["sprout"]["tiles_path"]
     local_sources = work / shard["id"] / "src"
+    cleared = 0
     for name in shard["sources"]:
-        copy(tiles_path.rstrip("/") + f"/{name}.tif", local_sources / f"{name}.tif")
+        local = local_sources / f"{name}.tif"
+        copy(tiles_path.rstrip("/") + f"/{name}.tif", local)
+        here = corrections.touching(touching, cell_bounds(name), 0)
+        if here:
+            masked = local.with_suffix(".masked.tif")
+            cleared += corrections.apply_mask(local, masked, here)
+            os.replace(masked, local)
     vrt = work / shard["id"] / "shard.vrt"
     gdal.BuildVRT(
         str(vrt), [str(local_sources / f"{name}.tif") for name in shard["sources"]], srcNodata=contract["nodata"], VRTNodata=contract["nodata"]
@@ -367,6 +414,9 @@ def run_shard(
     result = pyramid.build_shard(
         shard, top, ops["render"], ops["reduce"], ops["encode"], out, bounds, archive_metadata(recipe, contract), roots
     )
+    if recipe.get("corrections"):
+        # Pixels of the source tiles, so a pixel outside the shard can be counted here and in its own shard.
+        result.update(corrections=[item.id for item in touching], source_pixels_cleared=cleared)
     result.update(config=digest, sources=shard["sources"], peak_memory_bytes=cropland.peak_memory_bytes())
     if result["tiles"]:
         copy(out, file_path)
@@ -390,12 +440,18 @@ def run_shard(
 def run_merge(
     recipe: dict, work: Path, scratch: str, dest: str, plan: list[dict] | None = None,
     top_zoom: int | None = None, verify_samples: int = 0, keep_scratch: bool = False, publish: bool = True,
+    compare_with: str | None = None,
 ) -> dict:
     contract = require_contract(recipe)
     top = top_zoom or contract["max_zoom"]
     plan = plan if plan is not None else make_plan(recipe)
-    config = {**config_of(recipe, contract), "max_zoom": top}
-    digest = pyramid.config_digest(config)
+    fixes = load_corrections(recipe, work)
+    digests = {
+        shard["id"]: pyramid.config_digest(
+            {**config_of(recipe, contract, corrections.touching(fixes, shard_bounds(shard))), "max_zoom": top}
+        )
+        for shard in plan
+    }
     started = time.perf_counter()
     if publish and exists(dest):
         raise SystemExit(f"{dest} already exists. Remove it on purpose before merging again.")
@@ -405,7 +461,7 @@ def run_merge(
     for shard in plan:
         file_path, record_path = shard_paths(scratch, shard)
         record = read_json(record_path)
-        if not record or record.get("config") != digest or (record["tiles"] and size_of(file_path) != record["bytes"]):
+        if not record or record.get("config") != digests[shard["id"]] or (record["tiles"] and size_of(file_path) != record["bytes"]):
             missing.append(shard["id"])
         else:
             records[shard["id"]] = record
@@ -463,14 +519,26 @@ def run_merge(
         shard_peak_memory_bytes_max=max(r["peak_memory_bytes"] for r in records.values()),
     )
     if verify_samples:
-        stats["verify"] = verify_against_sprout(recipe, contract, archive, plan, verify_samples, top)
+        stats["verify"] = verify_against_sprout(recipe, contract, archive, plan, verify_samples, top, fixes=fixes, work=work)
+    if compare_with:
+        import compare_versions
+
+        previous = work / "previous.pmtiles"
+        copy(compare_with, previous)
+        stats["compare"] = compare_versions.compare(previous, archive, fixes, SHARD_ZOOM, contract["solid_zoom"])
+        print("compare " + json.dumps(stats["compare"]), flush=True)
+        if stats["compare"]["problems"]:
+            raise pyramid.MergeError("not published: " + "; ".join(stats["compare"]["problems"]))
+        previous.unlink()
     if publish:
         upload_archive(archive, dest)
-        cache = CACHE_CONTROL_V3 if "/v3/" in dest else CACHE_CONTROL
+        cache = CACHE_CONTROL_SHARE if is_share(recipe) else CACHE_CONTROL
         set_cache_control(dest, cache)
         if dest.startswith("gs://nature-watch-tiles/"):  # a scratch dest is not public
             stats["range_check"] = check_range(dest)
         stats["cache_control"] = cache
+    if publish and recipe["tiles"].get("state_path"):
+        stats["state_bytes"] = save_state(recipe, plan, records, work, scratch)
     if not keep_scratch:
         delete_prefix(scratch.rstrip("/") + "/shards")
     stats["merge_wall_seconds"] = round(time.perf_counter() - started, 1)
@@ -481,21 +549,76 @@ def run_merge(
     return stats
 
 
-def verify_against_sprout(recipe: dict, contract: dict, archive: Path, plan: list[dict], samples: int, top: int, root_zoom: int = 8) -> dict:
+def save_state(recipe: dict, plan: list[dict], records: dict[str, dict], work: Path, scratch: str) -> int:
+    """Keep each shard's record and unquantised root tile, so an update can rebuild a few shards and the upper zooms."""
+    total = 0
+    for shard in plan:
+        base = recipe["tiles"]["state_path"].rstrip("/") + "/" + shard["id"]
+        root = work / "shards" / f"{shard['id']}.root.npz"
+        if root.exists():
+            copy(root, base + ".root.npz")
+            total += root.stat().st_size
+        copy(shard_paths(scratch, shard)[1], base + ".json")
+    return total
+
+
+def masked_window(source: str, bounds: pyramid.Bounds, fixes: list[corrections.Correction], dest: Path) -> Path:
+    """The sprout's whole pixels around the bounds, as a local file with the corrections applied."""
+    sprout = gdal.Open(source)
+    left, dx, _, up, _, dy = sprout.GetGeoTransform()
+    west, south, east, north = bounds
+    x0 = max(0, int((west - left) / dx) - 64)
+    x1 = min(sprout.RasterXSize, int((east - left) / dx) + 64)
+    y0 = max(0, int((north - up) / dy) - 64)
+    y1 = min(sprout.RasterYSize, int((south - up) / dy) + 64)
+    raw = dest.with_suffix(".raw.tif")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    gdal.Translate(str(raw), sprout, srcWin=[x0, y0, x1 - x0, y1 - y0], creationOptions=["TILED=YES", "COMPRESS=LZW"])
+    corrections.apply_mask(raw, dest, fixes)
+    raw.unlink()
+    return dest
+
+
+def corrected_roots(fixes: list[corrections.Correction], root_zoom: int, count: int, rng: random.Random) -> list[tuple[int, int, int]]:
+    """Tiles that hold a point of a correction, for the sample check."""
+    roots = set()
+    for item in rng.sample(fixes, len(fixes)):
+        point = item.geometry.PointOnSurface()
+        roots.add((root_zoom, *cropland.tile_index(point.GetX(), point.GetY(), root_zoom)))
+        if len(roots) == count:
+            break
+    return sorted(roots)
+
+
+def verify_against_sprout(
+    recipe: dict, contract: dict, archive: Path, plan: list[dict], samples: int, top: int, root_zoom: int = 8,
+    fixes: list[corrections.Correction] | None = None, work: Path | None = None,
+) -> dict:
     """Rebuild a few subtrees straight from the sprout and compare every tile with the archive.
 
     Each sample is a zoom 8 tile (or the top zoom, whichever is lower) and its descendants.
-    Both missing and present tiles must agree, byte for byte.
+    Both missing and present tiles must agree, byte for byte. With corrections, up to four more samples
+    lie on corrected areas, and a sample that meets a correction reads the sprout through the mask.
     """
+    fixes = fixes or []
     source = vsi(recipe["sprout"]["path"])
-    ops = layer(contract, source)
+    plain = layer(contract, source)
     rng = random.Random(20241102)
     root_zoom = min(root_zoom, top)
     checked = 0
+    roots = []
     for _ in range(samples):
         shard = rng.choice(plan)
         span = 2 ** (root_zoom - SHARD_ZOOM)
-        root = (root_zoom, shard["x"] * span + rng.randrange(span), shard["y"] * span + rng.randrange(span))
+        roots.append((root_zoom, shard["x"] * span + rng.randrange(span), shard["y"] * span + rng.randrange(span)))
+    on_corrections = corrected_roots(fixes, root_zoom, 4, rng)
+    for root in roots + on_corrections:
+        bounds = shard_bounds(dict(zip("zxy", root)))
+        here = corrections.touching(fixes, bounds)
+        ops = plain
+        if here:
+            window = masked_window(source, bounds, here, (work or Path("/tmp")) / "verify" / "{}-{}-{}.tif".format(*root))
+            ops = layer(contract, str(window))
         entries: list[pyramid.Entry] = []
         pyramid.build_subtree(root, top, ops["render"], ops["reduce"], ops["encode"], entries)
         expected = dict(entries)
@@ -508,7 +631,7 @@ def verify_against_sprout(recipe: dict, contract: dict, archive: Path, plan: lis
                 f"sample under {root} disagrees with the sprout: {only_expected} missing, {only_found} extra, {differing} different"
             )
         checked += len(expected)
-    return {"samples": samples, "root_zoom": root_zoom, "tiles_compared": checked}
+    return {"samples": len(roots) + len(on_corrections), "on_corrections": len(on_corrections), "root_zoom": root_zoom, "tiles_compared": checked}
 
 
 def archive_lookup(archive: Path, root: tuple[int, int, int], top: int) -> dict[int, bytes]:
@@ -662,11 +785,16 @@ def job_name(recipe: dict, kind: str, pilot: int | None = None) -> str:
     return f"tiles-{recipe['id']}-{kind}" + (f"-pilot{pilot}" if pilot is not None else "")
 
 
-def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: bool, dest: str | None = None) -> None:
+def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: bool, dest: str | None = None,
+    scratch: str | None = None, sources: str | None = None, compare_with: str | None = None,
+) -> None:
     recipe = cropland.load_recipe(recipe_path)
     require_contract(recipe)
     plan = make_plan(recipe)
-    prefix = scratch_prefix(recipe)
+    prefix = scratch or scratch_prefix(recipe)
+    prefix = prefix.rstrip("/") + "/"
+    extra = f" --scratch {prefix}" if scratch else ""
+    shard_command = SHARD_COMMAND + extra + (f" --sources {sources}" if sources else "")
     work = ROOT / "data" / "tiles" / recipe["id"] / "global"
     work.mkdir(parents=True, exist_ok=True)
     wheel_files = list(work.glob("pmtiles-*.whl"))
@@ -677,14 +805,15 @@ def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: 
         wheel_files = list(work.glob("pmtiles-*.whl"))
     wheel = wheel_files[0].name
     if merge:
-        command = MERGE_COMMAND + (f" --dest {dest} --keep-scratch" if dest else "")
+        command = MERGE_COMMAND + (f" --dest {dest} --keep-scratch" if dest else "") + extra
+        command += f" --compare-with {compare_with}" if compare_with else ""
         config = batch_job(prefix, MERGE_SHAPE, command, 1, wheel, "merge")
         name = job_name(recipe, "merge")
     elif pilot is not None:
-        config = batch_job(prefix, SHARD_SHAPE, SHARD_COMMAND.replace("shard --", f"shard --index {pilot} --"), 1, wheel, "pilot")
+        config = batch_job(prefix, SHARD_SHAPE, shard_command.replace("shard --", f"shard --index {pilot} --"), 1, wheel, "pilot")
         name = job_name(recipe, "shards", pilot)
     else:
-        config = batch_job(prefix, SHARD_SHAPE, SHARD_COMMAND, len(plan), wheel, "shards")
+        config = batch_job(prefix, SHARD_SHAPE, shard_command, len(plan), wheel, "shards")
         name = job_name(recipe, "shards")
     (work / "recipe.json").write_text(json.dumps(recipe) + "\n")
     config_path = work / f"{name}.json"
@@ -718,6 +847,10 @@ def command_plan(recipe: dict) -> None:
     print(f"shards {len(plan)} (one Batch task each), source tiles {len(recipe['seed']['tiles'])}")
     print(f"zoom {top} tiles per shard at most {z12_per_shard}")
     print(f"most source tiles read by one shard {max(len(s['sources']) for s in plan)}")
+    fixes = load_corrections(recipe, ROOT / "data" / "tiles" / recipe["id"])
+    if fixes:
+        touched = [shard["id"] for shard in plan if corrections.touching(fixes, shard_bounds(shard))]
+        print(f"corrections {len(fixes)} for {recipe['year']}, touching {len(touched)} shards: {', '.join(touched)}")
     print(f"parallelism {SHARD_SHAPE['parallelism']} on {SHARD_SHAPE['machine']} = {SHARD_SHAPE['parallelism'] * 2} vCPU")
 
 
@@ -751,20 +884,22 @@ def main() -> None:
     parser.add_argument("--only", help="comma-separated tile names, for a cropped local run")
     parser.add_argument("--top-zoom", type=int)
     parser.add_argument("--keep-scratch", action="store_true", help="merge: keep the shard files, so a failed check does not cost a rebuild")
+    parser.add_argument("--scratch", help="submit, shard, merge: prefix for code and shards, instead of nature-watch-bucket/scratch")
+    parser.add_argument("--compare-with", help="merge: an earlier archive. Publish only if every tile from zoom 5 up that no correction touches is the same")
     parser.add_argument("--dest", help="merge: write the archive here instead of tiles.path, to check it before it is published")
     args = parser.parse_args()
     recipe = cropland.load_recipe(args.recipe)
     if args.command == "plan":
         command_plan(recipe)
     elif args.command == "submit":
-        command_submit(args.recipe, args.pilot, args.merge, args.approved, args.dest)
+        command_submit(args.recipe, args.pilot, args.merge, args.approved, args.dest, args.scratch, args.sources, args.compare_with)
     elif args.command == "local":
         only = set(args.only.split(",")) if args.only else None
         command_local(recipe, args.sources, args.work, args.top_zoom or recipe["tiles"]["max_zoom"], only)
     else:
         if os.environ.get(cropland.BATCH_ENV) != "1":
             raise SystemExit("shard and merge run as Batch tasks. From this computer use: submit")
-        scratch = scratch_prefix(recipe)
+        scratch = args.scratch or scratch_prefix(recipe)
         if args.command == "shard":
             index = args.index if args.index is not None else int(os.environ.get("BATCH_TASK_INDEX", "-1"))
             if index < 0:
@@ -773,7 +908,7 @@ def main() -> None:
         else:
             run_merge(
                 recipe, args.work, scratch, args.dest or recipe["tiles"]["path"], verify_samples=args.verify_samples,
-                keep_scratch=args.keep_scratch
+                keep_scratch=args.keep_scratch, compare_with=args.compare_with
             )
 
 

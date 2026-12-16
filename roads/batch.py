@@ -60,7 +60,7 @@ CONTAINER_PYTHON = "312"  # ghcr.io/osgeo/gdal:ubuntu-small-3.11.4 is Ubuntu 24.
 CODE_FILES = ("roads/batch.py", "roads/blocks.py", "roads/seed.py", "roads/sprout.py", "sprout/cropland.py")
 TILE_CODE_FILES = (
     "roads/blocks.py", "roads/seed.py", "roads/sprout.py", "roads/tiles.py",
-    "tiles/cropland.py", "tiles/global_cropland.py", "tiles/pyramid.py", "tiles/shards.py", "tiles/transcode.py",
+    "tiles/cropland.py", "tiles/corrections.py", "tiles/global_cropland.py", "tiles/pyramid.py", "tiles/shards.py", "tiles/transcode.py",
 )
 TILE_PARALLELISM = 12  # 24 E2 CPUs in the region, 2 a machine
 SHAPES = {
