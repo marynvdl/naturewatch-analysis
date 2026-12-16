@@ -289,3 +289,13 @@ From machine time at the rates of the Water runs, not from the bill.
 | Tiles v5 | 0.29 hours on one spot `e2-standard-8` | about $0.04 | 859,020,710 bytes | about $0.02 |
 
 With the pilots, one-off compute for task 02 was about $0.24.
+
+### Task 03b, expected cost, written 16 December 2026 after the pilot
+
+The pilot cost about $0.035 (29.6 minutes on a spot `e2-standard-4`). The full records job does the same work as task 02's, and the tiles job is unchanged.
+
+| Step | Machine time | Compute | Storage a month |
+| --- | --- | --- | --- |
+| Records v2, with the block shapes kept | about 2.1 task-hours on spot `e2-standard-4` | about $0.15 | about $0.02 |
+| Load | the laptop | $0 | no change to the plan |
+| Tiles v6 | about 0.3 hours on one spot `e2-standard-8` | about $0.04 | about $0.02 |
