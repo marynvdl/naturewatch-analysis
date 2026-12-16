@@ -131,26 +131,85 @@ def test_a_dam_in_two_blocks_is_one_with_the_better_point():
     assert dams["osm:w8"]["barrier"] == "unknown"
 
 
-def test_matches_by_position_go_to_the_nearest_and_a_dam_keeps_its_best():
-    kept = merge.resolve_matches([
-        {"source": "register_us", "key": "US1", "dam_id": "osm:w1", "tier": "near", "km": 0.8},
-        {"source": "register_us", "key": "US1", "dam_id": "osm:w2", "tier": "near", "km": 0.1},  # same row, next block
-        {"source": "register_us", "key": "US2", "dam_id": "osm:w2", "tier": "near", "km": 0.4},
-        {"source": "wikidata", "key": "Q1", "dam_id": "gdw:7", "tier": "near", "km": 0.2},
-        {"source": "wikidata", "key": "Q2", "dam_id": "gdw:7", "tier": "name", "km": 3.0},
-    ])
-    assert {d: m["key"] for d, m in kept["register_us"].items()} == {"osm:w2": "US1"}
-    assert kept["wikidata"]["gdw:7"]["key"] == "Q2"
+def dam(area=None, **values) -> dict:
+    return {"area_km2": area} | values
 
 
-def merged(con, tmp_path, block_rows, matches, **sources):
+def reg(name, capacity=None, height=None, names=()) -> dict:
+    return {"name": name, "names": list(names), "capacity_mcm": capacity, "height_m": height}
+
+
+def pair(key, dam_id, km=0.0, anchor_km=None) -> dict:
+    return {"source": "register_us", "key": key, "dam_id": dam_id, "tier": "near", "km": km, "anchor_km": anchor_km, "part_of": None}
+
+
+def chosen(candidates, values, dams, names, gdw=None) -> dict[str, str]:
+    norms = {k: {merge.match.norm(n) for n in v} for k, v in names.items()}
+    out, _ = merge.choose_registers(candidates, values, dams, norms, gdw or {})
+    return {d: m["key"] for d, m in out.items()}
+
+
+def test_a_pond_on_the_shore_does_not_beat_the_dam():  # Garrison Dam
+    gdw = {"gdw:20": {"CAP_MCM": 30220.0, "DAM_HGT_M": 64.0}}
+    values = {"POND": reg("De Trobriand GMA 5", 0.31, 3.66), "ND1": reg("Garrison Dam", 29382.0, 64.0)}
+    pairs = [pair("POND", "gdw:20", 0.0), pair("ND1", "gdw:20", 0.4, 0.4)]
+    names = {"gdw:20": {"Garrison Dam", "Lake Sakakawea"}}
+    assert chosen(pairs, values, {"gdw:20": dam(1130.3)}, names, gdw) == {"gdw:20": "ND1"}
+    assert chosen(pairs[:1], values, {"gdw:20": dam(1130.3)}, names, gdw) == {}  # nothing rather than the pond
+
+
+def test_a_dam_is_not_given_to_the_reservoir_below_it():  # Grand Coulee and Rufus Woods Lake
+    gdw = {"gdw:105": {"CAP_MCM": 6395.6, "DAM_HGT_M": 168.0}}
+    values = {"WA262": reg("Grand Coulee Dam", 11984.0, 167.6), "WA299": reg("Chief Joseph Dam", 731.0, 70.1)}
+    pairs = [pair("WA262", "osm:r1", 0.0), pair("WA262", "gdw:105", 0.3, 0.3), pair("WA299", "osm:r1", 0.1, 0.1)]
+    names = {"osm:r1": {"Rufus Woods Lake", "Chief Joseph Dam"}, "gdw:105": {"Grand Coulee"}}
+    assert chosen(pairs, values, {"osm:r1": dam(34.3), "gdw:105": dam(320.0)}, names, gdw) == \
+        {"gdw:105": "WA262", "osm:r1": "WA299"}
+
+
+def test_a_register_dam_without_a_shared_name_needs_a_wall_or_a_size():
+    values = {"A": reg("Smith Pond", 0.1)}
+    assert chosen([pair("A", "osm:w1", 0.2)], values, {"osm:w1": dam(0.05)}, {"osm:w1": {"Jones Lake"}}) == {}
+    assert chosen([pair("A", "osm:w1", 0.2, 0.2)], values, {"osm:w1": dam(0.05)}, {"osm:w1": {"Jones Lake"}}) == {"osm:w1": "A"}
+    assert chosen([pair("A", "osm:w1", 0.2)], values, {"osm:w1": dam(0.05)}, {"osm:w1": set()}) == {"osm:w1": "A"}
+
+
+def item(dam_id, km, tier="name", part_of=None) -> dict:
+    return {"source": "wikidata", "key": "Q1", "dam_id": dam_id, "tier": tier, "km": km, "anchor_km": None, "part_of": part_of}
+
+
+def test_a_wikidata_item_belongs_to_one_dam_and_the_parts_that_touch_it():
+    dams = {"gdw:7": dam(5.0), "osm:w1": dam(0.1), "osm:w2": dam(0.1)}
+    kept = merge.choose_items([item("gdw:7", 0.0), item("osm:w1", 0.0, part_of="gdw:7"), item("osm:w2", 3.0)], dams)
+    assert {k: m["part"] for k, m in kept.items()} == {"gdw:7": False, "osm:w1": True}
+
+
+def test_south_africa_takes_the_main_wall_of_several_rows():  # Voëlvlei
+    register = [{"no": 0, "name": "Voelvlei Dam", "river": "Vogelvlei", "capacity_mcm": 0.168},
+                {"no": 1, "name": "Voelvlei Dam", "river": "Vogelvlei", "capacity_mcm": 164.0}]
+    targets = [{"dam_id": "gdw:1", "names": {"voelvlei"}}]
+    found, ambiguous, _ = merge.match.za_by_name(register, targets, {"gdw:1": "vogelvlei"}, {"gdw:1": 168.2})
+    assert (found, ambiguous) == ([(1, "gdw:1", "name+river")], 1)
+
+
+def test_text_names_and_links_are_cleaned():
+    assert merge.tidy("DOI BLM") == "DOI BLM"
+    assert merge.tidy("US FISH AND WILDLIFE SERVICE") == "US Fish and Wildlife Service"
+    assert merge.tidy("O'BRIEN COULEE DAM") == "O'Brien Coulee Dam"
+    assert merge.tidy("Unknown") is None
+    assert merge.proper_name("DAM") is None and merge.proper_name("Dam 5") == "Dam 5"
+    assert merge.web_link("https://nid.sec.usace.army.mil/#/dams/system//summary") is None
+    assert merge.web_link("https://x.org/WY1 /summary") is None and merge.web_link("see report") is None
+
+
+def merged(con, tmp_path, block_rows, matches, hand=None, **sources):
     block = tmp_path / "blocks" / "b1"
     block.mkdir(parents=True)
     records.write_rows(con, block / "dams.parquet", block_rows, records.DAM_TYPES)
     records.write_rows(con, block / "matches.parquet", matches, records.MATCH_TYPES)
     out = tmp_path / "merged"
     summary = merge.merge([block], out, write_sources(con, tmp_path / "sources", **sources),
-                          write_gdw(con, tmp_path / "gdw.parquet"))
+                          write_gdw(con, tmp_path / "gdw.parquet"), hand or tmp_path / "none.csv")
     rows = {r["dam_id"]: r for r in merge.read_rows(con, f"SELECT * FROM read_parquet('{out / 'dams.parquet'}')")}
     index = {r["dam_id"]: r for r in merge.read_rows(con, f"SELECT * FROM read_parquet('{out / 'index.parquet'}')")}
     return summary, rows, index
@@ -192,6 +251,19 @@ def test_before_year_when_no_source_gives_the_year(con, tmp_path):
     assert (rows["gdw:7"]["since"], rows["gdw:7"]["before_year"], rows["gdw:7"]["year_source"]) == \
         (None, 1985, "global-dam-watch")
     assert (rows["gdw:7"]["height_m"], rows["gdw:7"]["power_mw"]) == (40.0, None)  # -99 is no value
+
+
+def test_heights_in_feet_and_hand_values(con, tmp_path):  # Oroville and Mobayi-Mbongo
+    hand = tmp_path / "hand.csv"
+    hand.write_text("dam_id,name,field,value,source_url,checked,note\n"
+                    "osm:w1,X,since,1989,https://example.org/x,2026-12-16,\nosm:w1,X,barrier,partial,,2026-12-16,\n")
+    _, rows, index = merged(con, tmp_path, [block_row("osm:w1", osm_name="Oroville Dam", names=["Oroville Dam"])],
+                            [{"source": "wikidata", "key": "Q1", "dam_id": "osm:w1", "tier": "name", "km": 0.1}], hand,
+                            wikidata=[source_row(key="Q1", lon=30.0, lat=-25.0, year=1968, name="Oroville Dam", height_m=770.0)])
+    row = rows["osm:w1"]
+    assert (row["since"], row["year_source"], row["year_url"], row["barrier"], row["height_m"]) == \
+        (1989, "nature-watch-checked", "https://example.org/x", "partial", None)
+    assert (index["osm:w1"]["since"], index["osm:w1"]["barrier"]) == (1989, "partial")
 
 
 def test_tile_features_are_slim(con, tmp_path):

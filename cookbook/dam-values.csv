@@ -1,0 +1,6 @@
+dam_id,name,field,value,source_url,checked,note
+osm:r9998429,Julius Nyerere,since,2022,https://www.enerdata.net/publications/daily-energy-news/tanzania-starts-filling-21-gw-julius-nyerere-hydro-project.html,2026-12-16,The year the reservoir began to fill; chosen by the user over the 2026 inauguration
+gdw:27844,Mobayi-Mbongo,since,1989,https://actualite.cd/2024/10/24/nord-ubangi-panne-delectricite-gbadolite-la-centrale-hydroelectrique-de-mobayi-mbongo,2026-12-16,
+gdw:27844,Mobayi-Mbongo,barrier,partial,,2026-12-16,From the user: the barrier spans part of the river
+gdw:25453,Barrage Inga I,since,1972,https://en.wikipedia.org/wiki/Inga_dams,2026-12-16,
+gdw:30308,Barrage Inga II,since,1982,https://en.wikipedia.org/wiki/Inga_dams,2026-12-16,

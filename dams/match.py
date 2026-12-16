@@ -377,10 +377,13 @@ def river_norm(name: str | None) -> str:
     return " ".join(w for w in norm(name).split() if w not in RIVER_WORDS)
 
 
-def za_by_name(register: list[dict], targets: list[dict], rivers: dict[str, str]) -> tuple[list[tuple], int, int]:
+def za_by_name(register: list[dict], targets: list[dict], rivers: dict[str, str],
+               sizes: dict[str, float] | None = None) -> tuple[list[tuple], int, int]:
     """South Africa's register rows ({no, name, river}) to dams ({dam_id, names} with normalised names) inside South
     Africa, by name: a name that fits one dam and one row matches. Where it fits several, the register's river against
     the Global Dam Watch river (`rivers`, river_norm'd) decides, else the row is ambiguous. A dam takes one row.
+    Rows may carry `capacity_mcm`, and `sizes` a dam's Global Dam Watch capacity: of several rows that fit one dam (the
+    main wall and its side walls), the one nearest that capacity is kept, else the largest.
     Returns ([(no, dam_id, how)], ambiguous, unmatched)."""
     by_name: dict[str, list[str]] = {}
     for t in targets:
@@ -389,8 +392,8 @@ def za_by_name(register: list[dict], targets: list[dict], rivers: dict[str, str]
     row_count: dict[str, int] = {}
     for r in register:
         row_count[norm(r["name"])] = row_count.get(norm(r["name"]), 0) + 1
-    out, ambiguous, unmatched = [], 0, 0
-    used: set[str] = set()
+    ambiguous = unmatched = 0
+    fits: dict[str, list[tuple[dict, str]]] = {}
     for r in register:
         key = norm(r["name"])
         candidates = sorted(set(by_name.get(key, [])))
@@ -404,12 +407,18 @@ def za_by_name(register: list[dict], targets: list[dict], rivers: dict[str, str]
                 ambiguous += 1
                 continue
             candidates, how = by_river, "name+river"
-        dam_id = candidates[0]
-        if dam_id in used:
-            ambiguous += 1
-            continue
-        used.add(dam_id)
-        out.append((r["no"], dam_id, how))
+        fits.setdefault(candidates[0], []).append((r, how))
+    out = []
+    for dam_id, rows in fits.items():
+        size = (sizes or {}).get(dam_id)
+
+        def order(entry) -> tuple:
+            capacity = entry[0].get("capacity_mcm") or 0.0
+            return (abs(math.log10(capacity / size)) if size and capacity else math.inf if size else 0.0), -capacity
+
+        row, how = min(rows, key=order)  # the first of equals, as in the register
+        ambiguous += len(rows) - 1
+        out.append((row["no"], dam_id, how))
     return out, ambiguous, unmatched
 
 
@@ -476,6 +485,15 @@ def register_za(name: str) -> dict:
     }
     (DATA / "match" / f"register-za-{name}-summary.json").write_text(json.dumps(result, indent=1))
     return result
+
+
+PART_KM = 0.1  # dams this close share a Wikidata item as parts of one dam
+TIER_RANK = {"tag": 0, "name": 1, "near": 2}
+
+
+def item_order(m: dict, area_km2: float | None) -> tuple:
+    """Which of several dams a Wikidata item belongs to: the better tier, then the nearer, then the larger reservoir."""
+    return TIER_RANK[m["tier"]], m["km"], -(area_km2 or 0.0), m["dam_id"]
 
 
 REGISTER_KM = 1.0  # a register dam with a position matches the nearest Global Dam Watch dam of its country within this

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The slim v5 Water tiles (Dam Years task 02): one point per dam, reservoirs and walls with only the dam_id and what
+"""The slim v6 Water tiles (Dam Years task 02): one point per dam, reservoirs and walls with only the dam_id and what
 the map filters on, and the water works as in v3. A click reads the rest from the Supabase `dams` table.
 
   python dams/tiles.py kruger      from data/dams/records/kruger/ and data/dams/merged/windows/, to data/dams/tiles/
 
-Layers (cookbook/recipes/dam-records-v1.yaml `tiles`):
+Layers (cookbook/recipes/dam-records-v2.yaml `tiles`):
   dams        One point per dam from index.parquet, from MIN_ZOOM for a Global Dam Watch dam and from OSM_DOT_MIN_ZOOM for
               the rest, to its point_max_zoom: past it the reservoir is big enough to see. Walls from WALL_MIN_ZOOM.
   reservoirs  Every zoom.
@@ -40,10 +40,10 @@ def _water(name: str):
 def recipe() -> dict:
     import yaml
 
-    return yaml.safe_load((ROOT / "cookbook" / "recipes" / "dam-records-v1.yaml").read_text())
+    return yaml.safe_load((ROOT / "cookbook" / "recipes" / "dam-records-v2.yaml").read_text())
 
 
-RECIPE_JSON = ROOT / "cookbook" / "recipes" / "dam-records-v1.json"  # the Batch job's copy: no yaml in the image
+RECIPE_JSON = ROOT / "cookbook" / "recipes" / "dam-records-v2.json"  # the Batch job's copy: no yaml in the image
 
 
 def load_recipe() -> dict:

@@ -11,7 +11,7 @@ Output, in one folder per block:
   matches.parquet   (source, key, dam_id, tier, km): Wikidata items and register dams with a position matched here
 
 The rules are model.py's (dam_id, point), barrier.py's (class) and match.py's (Wikidata by tag, name or position).
-A register dam with a position goes to the nearest dam within match.REGISTER_KM of any of its shapes. A dam that
+A register dam with a position lists every dam within match.REGISTER_KM; dams/merge.py chooses one. A dam that
 reaches past the block edge can be in two blocks; dams/merge.py keeps one record per dam_id.
 """
 from __future__ import annotations
@@ -67,8 +67,10 @@ def load_items(con, path: Path, bounds, pad: float) -> dict[str, dict]:
     return items
 
 
-def nearest_register(items: dict[str, dict], shapes: list, dam_ids: list[str]) -> list[dict]:
-    """Each register dam to the nearest dam within REGISTER_KM of any of its shapes."""
+def register_candidates(items: dict[str, dict], shapes: list, dam_ids: list[str], roles: list[str]) -> list[dict]:
+    """Every dam within REGISTER_KM of a register dam, with the distance to its nearest shape (`km`) and to its nearest
+    wall or Global Dam Watch point (`anchor_km`, None past REGISTER_KM). A pond on the shore of a big reservoir is as near
+    to the reservoir's outline as its own dam, so dams/merge.py chooses by name, size and wall."""
     from shapely import STRtree
 
     if not items or not shapes:
@@ -78,14 +80,34 @@ def nearest_register(items: dict[str, dict], shapes: list, dam_ids: list[str]) -
     for key, item in items.items():
         point = item["point"]
         reach = match.REGISTER_KM / match.KM_PER_DEG / max(math.cos(math.radians(point.y)), 0.2)
-        best = None
+        found: dict[str, dict] = {}
         for i in tree.query(point.buffer(reach)):
-            d = match.km(shapes[i], point)
-            if d <= match.REGISTER_KM and (best is None or d < best[0]):
-                best = (d, dam_ids[i])
-        if best:
-            out.append({"key": key, "dam_id": best[1], "tier": "near", "km": round(best[0], 3)})
+            d = round(match.km(shapes[i], point), 3)
+            if d > match.REGISTER_KM:
+                continue
+            m = found.setdefault(dam_ids[i], {"key": key, "dam_id": dam_ids[i], "tier": "near", "km": d, "anchor_km": None})
+            m["km"] = min(m["km"], d)
+            if roles[i] != "reservoir":
+                m["anchor_km"] = d if m["anchor_km"] is None else min(m["anchor_km"], d)
+        out += found.values()
     return out
+
+
+def mark_parts(matches: list[dict], targets: dict[str, dict], areas: dict[str, float]) -> None:
+    """One Wikidata item on several dams belongs to the first by match.item_order. Another keeps it only as a part
+    (`part_of`) when its shapes come within PART_KM of the first's; dams/merge.py drops the rest."""
+    by_key: dict[str, list[dict]] = {}
+    for m in matches:
+        by_key.setdefault(m["key"], []).append(m)
+    for group in by_key.values():
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda m: match.item_order(m, areas.get(m["dam_id"])))
+        first = group[0]["dam_id"]
+        for m in group[1:]:
+            near = min(match.km(a, b) for a in targets[first]["shapes"] for b in targets[m["dam_id"]]["shapes"])
+            if near <= match.PART_KM:
+                m["part_of"] = first
 
 
 def block_records(con, features: Path, gdw_barriers: str, infra: list[str], sources: Path, bounds, out: Path,
@@ -108,7 +130,7 @@ def block_records(con, features: Path, gdw_barriers: str, infra: list[str], sour
 
     # names, OpenStreetMap values, shapes for the matches
     walls_by_osm: dict[str, str] = {}
-    geoms, geom_ids = [], []
+    geoms, geom_ids, geom_roles = [], [], []
     targets: dict[str, dict] = {}
     for dam_id, role, g, _area, _length, source, name, alt, res, operator, start, osm_id in rows:
         d = dams[dam_id]
@@ -127,6 +149,7 @@ def block_records(con, features: Path, gdw_barriers: str, infra: list[str], sour
         geom = wkb.loads(bytes(g))
         geoms.append(geom)
         geom_ids.append(dam_id)
+        geom_roles.append(role)
         t = targets.setdefault(dam_id, {"dam_id": dam_id, "names": set(), "shapes": [], "anchors": []})
         t["names"] |= {match.norm(n) for n in (name, res, *(alt or "").split(";"))} - {""}
         t["shapes"].append(geom)
@@ -172,9 +195,10 @@ def block_records(con, features: Path, gdw_barriers: str, infra: list[str], sour
     items = load_items(con, sources / "wikidata.parquet", bounds, NAME_PAD_DEG)
     for m in match.match_targets(list(targets.values()), items, tags):
         matches.append({"source": "wikidata", "key": m["qid"], "dam_id": m["dam_id"], "tier": m["tier"], "km": m["km"]})
+    mark_parts(matches, targets, {k: d["area_km2"] or 0.0 for k, d in dams.items()})
     for source in REGISTERS:
         items = load_items(con, sources / f"{source}.parquet", bounds, 0.0)  # a register dam is matched in its own block
-        matches += [{"source": source, **m} for m in nearest_register(items, geoms, geom_ids)]
+        matches += [{"source": source, **m} for m in register_candidates(items, geoms, geom_ids, geom_roles)]
 
     columns = ("dam_id", "lon", "lat", "placed", "size", "area_km2", "reservoirs", "walls", "gdw_point", "barrier",
                "gdw_type", "gdw_instream", "crosses", "osm_name", "osm_operator", "osm_year", "osm_year_id", "names")
@@ -201,7 +225,7 @@ DAM_TYPES = {
     "gdw_instream": "VARCHAR", "crosses": "BOOLEAN", "osm_name": "VARCHAR", "osm_operator": "VARCHAR",
     "osm_year": "INTEGER", "osm_year_id": "VARCHAR", "names": "VARCHAR[]",
 }
-MATCH_TYPES = {"source": "VARCHAR", "key": "VARCHAR", "dam_id": "VARCHAR", "tier": "VARCHAR", "km": "DOUBLE"}
+MATCH_TYPES = {"source": "VARCHAR", "key": "VARCHAR", "dam_id": "VARCHAR", "tier": "VARCHAR", "km": "DOUBLE", "anchor_km": "DOUBLE", "part_of": "VARCHAR"}
 
 
 def write_rows(con, dest: Path, rows: list[dict], types: dict[str, str]) -> None:
