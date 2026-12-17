@@ -731,3 +731,21 @@ Approved by the user on 16 December 2026, after seeing 2015. Each stage is eight
 | 2023 | `7495507144439478127` | 5,196,285,646 |
 
 - **Sprouts** `sprout-cropland-<year>-v4`, 223 tasks each, one at a time, spot `e2-standard-2`. Output: `gs://nature-watch-bucket/sprouts/cropland/<year>/v2/tiles/`.
+  - result: all 1,784 tasks succeeded, about 11,160 s wall for each year (3 h 6 min), peak 753,094,656 bytes. The seeds are deleted.
+
+| Year | COG bytes | Cropland pixels | Change from the year before |
+| --- | ---: | ---: | ---: |
+| 2015 | 2,433,124,797 | 20,078,204,354 | |
+| 2016 | 2,427,093,111 | 20,107,561,074 | +0.15% |
+| 2017 | 2,425,544,007 | 20,274,061,799 | +0.83% |
+| 2018 | 2,431,034,532 | 20,426,431,328 | +0.75% |
+| 2019 | 2,442,199,302 | 20,570,365,551 | +0.70% |
+| 2020 | 2,453,760,699 | 20,705,113,625 | +0.66% |
+| 2021 | 2,468,931,513 | 20,831,054,141 | +0.61% |
+| 2022 | 2,486,707,829 | 20,899,704,784 | +0.33% |
+| 2023 | 2,495,359,485 | 20,988,692,591 | +0.43% |
+| 2024 | 2,599,341,833 | 21,201,016,603 | +1.01% |
+
+`compare_years.py` flagged no year and no 10° tile. The counts are before corrections, which the sprout does not hold.
+
+- **Shards** `tiles-cropland-<year>-v4-shards`, 302 tasks each, one at a time, spot `e2-standard-2`, submitted 17 December 2026 about 05:05 UTC, after a copy of each sprout to the temporary bucket. Output: `gs://nature-watch-scratch-west1/tiles/cropland-<year>-v4/`.
