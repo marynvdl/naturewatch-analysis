@@ -400,4 +400,42 @@ Approved by the user on 18 December 2026 with the expected cost above. Submitted
 - cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
 - totals so far: `python sprout/buildings_v2.py records`
 - after it finishes: `python sprout/buildings_v2.py collect`, then `python sprout/buildings_v2.py check`
-- result: running when written.
+- result: succeeded, run duration 3,582 s (17:12 to 18:12 UTC), 48 of 48 tasks, each on its first attempt. Only 8 machines ran at a time, not 16: the region allows 8 external addresses (`IN_USE_ADDRESSES`), one a machine, and Batch logged `CODE_GCE_QUOTA_EXCEEDED` while it waited for one. The CPU quotas were not the limit. Batch deleted every machine; `gcloud compute instances list` is empty.
+- `collect` wrote `buildings-2023.vrt`, `collection.json` and `buildings-2023-v2.json` on 18 December 2026 at 20:40 UTC. The pilot objects and the code in `gs://nature-watch-bucket/scratch/sprout/buildings-2023-v2/`, 43,279,293 bytes, were deleted afterwards.
+
+### Global result
+
+| | |
+| --- | --- |
+| Blocks | 488 records; 363 COGs; 125 blocks with no v1 COG wrote only the record |
+| Bytes stored | 7,710,933,791 in the prefix: 7,710,407,499 of COGs (v1: 8,298,520,056), the VRT, the STAC files and the records |
+| Largest block | `E110N30` (eastern China), 358,558,152 bytes, nearly all TEMPO |
+| Google cells | 101,749,685,092, as v1. Above 0: 1,398,072,834 in v1, 1,003,743,396 in v2. The floor set 374,150,464 to 0 and the seed 20,178,974 |
+| Google share sum | 191,791,662 in v1, 189,327,946 in v2 (98.7%), in cells × share |
+| TEMPO cells | 155,110,124,828, of which 4,060,572,082 are above 0, both as v1. No TEMPO cell changed |
+| Block time | 25,835 s summed (7.2 hours), at most 144 s a block (`E080N20`). A block with no Google cell skips the rule, so the 363 blocks took 71 s on average, against 125 s in the Google-heavy pilot |
+| Peak memory | 3,033,120,768 bytes in any block, of 7 GB requested |
+| Cost | 7.22 task-hours of spot `n2-standard-2` plus start-up, about 8–9 machine-hours, about $0.20–0.30, plus about $0.02 of `pd-standard` disk. Reading v1 and writing v2 in the `EU` bucket about $0.30. About $0.50–0.60 in all, under the approved $0.60–1.10. Storage about $0.18 a month at $0.023 per GB, beside v1's $0.19 until v1 is deleted |
+
+### Check against task 01 and v1
+
+Read through the published v2 VRT on 18 December 2026 with `python sprout/buildings_v2.py check`. The v1 column is the check above.
+
+| Box | Source cells (none, Google, TEMPO) | v2 km² | v1 km² | Task 01 km² |
+| --- | --- | ---: | ---: | ---: |
+| kongoussi | 0, 33,852, 0 | 1.2975 | 1.3035 | 1.3042 |
+| mopti | 0, 33,852, 0 | 0.8559 | 0.8577 | 0.8578 |
+| timia | 0, 34,580, 0 | 0.0785 | 0.0793 | 0.0793 |
+| bardai | 0, 35,308, 0 | 0.1284 | 0.1306 | 0.1308 |
+| mueda | 0, 33,488, 0 | 0.9440 | 0.9519 | 0.9525 |
+| bria | 0, 33,124, 0 | 0.7881 | 0.7953 | 0.7959 |
+| in-salah-south | 0, 50,576, 0 | 0.0000 | 0.0001 | not cached |
+| saint-flour | 0, 0, 45,720 | 0.6780 | 0.6780 | 0.6779 |
+| kansas | 0, 0, 60,168 | 0.0918 | 0.0918 | 0.0917 |
+| ti-tree | 0, 0, 51,012 | 0.0232 | 0.0232 | 0.0239 |
+| korgalzhyn | 5,631, 0, 67,809 | 0.3562 | 0.3562 | 0.3563 |
+| lairg | 11,153, 0, 76,975 | 0.0712 | 0.0712 | 0.0708 |
+
+- The TEMPO boxes are v1's to the fourth decimal.
+- The Google settlement boxes lose 0.2–1.7% of v1's built area, the faint cells below the floor at their edges. Task 03b found that a floor of 0.012 keeps 97–99% of real built area in these boxes.
+- in-salah-south, empty desert, goes from 0.0001 km² to 0.

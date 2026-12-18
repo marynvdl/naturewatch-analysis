@@ -411,7 +411,7 @@ The sample was paused for task 03b, which found a cut of Google presence in Eart
 
 Floors of 0.008 and 0.016 with the seed keep 1–3 points more or less of the built area; the archives are in the preview. At Kocho, almost everything removed is the faint speckle on the bush, and the camp stays (`renders/kocho-speckle-pair.png`). At Bria, the speckle in the south-western bush goes, and the town and roadside villages stay (`renders/bria-speckle-pair.png`). Against the exact cut in task 03b, a floor of 0.012 keeps 97–99% of real built area in the 10 km boxes, so most of what it removes in the windows is speckle.
 
-The sprout keeps the speckle. A stats run applies the same rule (parcel, Left for later).
+Sprout v1 keeps the speckle. Sprout v2 (Stats Ledger task 01, 18 December 2026) applies this rule once, with the same code (`buildings/speckle.py`), so stats read it cleaned; tiles rendered from v2 with the rule off are this archive's bytes. See [`sprout/README.md`](../sprout/README.md), "buildings 2023 v2".
 
 ### Global estimate
 
