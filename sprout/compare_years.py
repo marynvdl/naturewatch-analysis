@@ -23,7 +23,10 @@ TILE_MIN_PIXELS = 10_000_000  # in either year, so a tile that loses all its cro
 
 
 def recipe_of(year: int) -> dict:
-    return cropland.load_recipe(cropland.ROOT / "cookbook" / "recipes" / f"cropland-{year}-v4.yaml")
+    # The newest version: a corrections update renames the ten recipes (tiles/updates.py). Seed and sprout stay.
+    recipes = cropland.ROOT / "cookbook" / "recipes"
+    path = max(recipes.glob(f"cropland-{year}-v*.yaml"), key=lambda p: int(p.stem.rsplit("-v", 1)[1]))
+    return cropland.load_recipe(path)
 
 
 def counts_of(recipe: dict, records: list[dict]) -> dict[str, int]:

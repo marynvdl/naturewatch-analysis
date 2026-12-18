@@ -2,6 +2,7 @@
 
 Run: python -m pytest cookbook
 """
+import re
 from pathlib import Path
 
 import yaml
@@ -20,6 +21,15 @@ TILES = [
 ]
 
 
+def crop_year_version() -> int:
+    """The version of the ten crop year recipes. A corrections update renames all ten (tiles/updates.py)."""
+    found = {int(m[1]) for p in RECIPES.glob("cropland-2024-v*.yaml") if (m := re.fullmatch(r"cropland-2024-v(\d+)\.yaml", p.name))}
+    return max(found)
+
+
+CROP = crop_year_version()
+
+
 def load_recipes():
     files = sorted(RECIPES.glob("*.yaml"))
     return [(path.name, yaml.safe_load(path.read_text())) for path in files]
@@ -29,10 +39,10 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
     loaded = load_recipes()
     assert [name for name, _ in loaded] == [
         "buildings-2023-v1.yaml",
-        *[f"cropland-{year}-v4.yaml" for year in range(2015, 2024)],
+        *[f"cropland-{year}-v{CROP}.yaml" for year in range(2015, 2024)],
         "cropland-2024-v2.yaml",
         "cropland-2024-v3.yaml",
-        "cropland-2024-v4.yaml",
+        f"cropland-2024-v{CROP}.yaml",
         "cropland-2024.yaml",
         "dam-records-v2.yaml",
         "dams-2026-10-v1.yaml",
@@ -142,15 +152,15 @@ def test_the_version_3_recipe_shares_the_seed_and_sprout_and_names_the_share_arc
     assert (tiles["resampling"], tiles["share_steps"], tiles["share_curve"], tiles["solid_zoom"]) == ("share", 7, "sqrt", 11)
 
 
-def test_the_version_4_recipe_is_version_3_with_corrections():
+def test_the_corrected_recipe_is_version_3_with_corrections():
     loaded = dict(load_recipes())
-    v3, v4 = loaded["cropland-2024-v3.yaml"], loaded["cropland-2024-v4.yaml"]
-    assert v4["id"] == "cropland-2024-v4"
+    v3, v4 = loaded["cropland-2024-v3.yaml"], loaded[f"cropland-2024-v{CROP}.yaml"]
+    assert v4["id"] == f"cropland-2024-v{CROP}"
     for key in ("source", "year", "extent", "grid", "seed", "sprout"):
         assert v4[key] == v3[key], key
     tiles = dict(v4["tiles"])
-    assert tiles.pop("path") == "gs://nature-watch-tiles/cropland/2024/v4/cropland.pmtiles"
-    assert tiles.pop("state_path") == "gs://nature-watch-bucket/tiles/cropland/2024/v4/"
+    assert tiles.pop("path") == f"gs://nature-watch-tiles/cropland/2024/v{CROP}/cropland.pmtiles"
+    assert tiles.pop("state_path") == f"gs://nature-watch-bucket/tiles/cropland/2024/v{CROP}/"
     assert tiles == {key: value for key, value in v3["tiles"].items() if key != "path"}
     assert v4["corrections"]["path"].startswith("gs://nature-watch-bucket/corrections/cropland/")
     assert len(v4["corrections"]["sha256"]) == 64
@@ -328,7 +338,7 @@ def test_the_mines_recipe_names_its_sources_bands_and_tiles():
     assert merge["card"] == ["names", "operators", "resources", "area_km2"]
 
 
-def test_the_ten_version_4_recipes_differ_only_in_the_year_and_the_seed_path():
+def test_the_ten_crop_year_recipes_differ_only_in_the_year_and_the_seed_path():
     loaded = dict(load_recipes())
 
     def without_year(value, year):
@@ -341,14 +351,14 @@ def test_the_ten_version_4_recipes_differ_only_in_the_year_and_the_seed_path():
         return value
 
     def shape(year):
-        recipe = loaded[f"cropland-{year}-v4.yaml"]
+        recipe = loaded[f"cropland-{year}-v{CROP}.yaml"]
         assert recipe["year"] == year
         seed = {key: item for key, item in recipe["seed"].items() if key not in ("id", "path")}
         return without_year({**recipe, "year": None, "seed": seed}, year)
 
     for year in range(2015, 2024):
-        recipe = loaded[f"cropland-{year}-v4.yaml"]
+        recipe = loaded[f"cropland-{year}-v{CROP}.yaml"]
         assert shape(year) == shape(2024), year
         assert recipe["seed"]["id"] == f"seed-cropland-glad-{year}-v1"
         assert recipe["seed"]["path"] == f"gs://nature-watch-scratch-west1/seeds/cropland/glad/{year}/v1/"
-        assert recipe["tiles"]["path"] == f"gs://nature-watch-tiles/cropland/{year}/v4/cropland.pmtiles"
+        assert recipe["tiles"]["path"] == f"gs://nature-watch-tiles/cropland/{year}/v{CROP}/cropland.pmtiles"

@@ -14,8 +14,10 @@ The recipe is the catalog and this file does not edit it. The layer maths
 A recipe whose tiles.resampling is share (cookbook/recipes/cropland-2024-v3.yaml, task 09b) builds the version 3
 archive: 512 px palette tiles, zoom 0 to 11, cropland/2024/v3. The shades, curve and solid zoom are in the recipe.
 
-A recipe with a `corrections` block (cookbook/recipes/cropland-2024-v4.yaml) clears cropland inside the approved
+A recipe with a `corrections` block (cookbook/recipes/cropland-<year>-v4.yaml and later) clears cropland inside the approved
 corrections of its snapshot, on each shard's local rasters. The merge then keeps what a later update needs.
+`update` and its steps (tiles/updates.py) publish the next version from a new snapshot, rebuilding only the shards
+whose corrections changed.
 
 `plan` and `local` start nothing billable. `submit` writes the job files and
 prints them; it calls gcloud only with --approved, after the expected cost has
@@ -55,7 +57,10 @@ CODE_VERSION = "1"
 CLASS_RESAMPLINGS = ("max", "q3", "q2", "nearest")
 CACHE_CONTROL = "public, max-age=3600"  # what the version 1 tile objects serve
 CACHE_CONTROL_SHARE = "public, max-age=31536000, immutable"
-CODE_FILES = ("cropland.py", "corrections.py", "pyramid.py", "transcode.py", "global_cropland.py", "verify_v3.py", "compare_versions.py")
+CODE_FILES = (
+    "cropland.py", "corrections.py", "pyramid.py", "transcode.py", "global_cropland.py", "verify_v3.py", "compare_versions.py",
+    "updates.py",
+)
 SHARE_TILE_SIZE = cropland.SHARE_TILE_SIZE  # version 3 (task 09b): the recipe sets the shades, the curve and the solid zoom
 SHARD_SHAPE = {
     "machine": "e2-standard-2",
@@ -713,10 +718,10 @@ SHARD_COMMAND = "python3 /tmp/in/global_cropland.py shard --recipe /tmp/in/recip
 MERGE_COMMAND = "python3 /tmp/in/global_cropland.py merge --recipe /tmp/in/recipe.json --work /tmp/work --verify-samples 12"
 
 
-def bootstrap(prefix: str, wheel: str) -> str:
-    """Download the code and recipe, make numpy and pmtiles importable."""
+def bootstrap(prefix: str, wheel: str, plan_file: str = "recipe.json") -> str:
+    """Download the code and the recipe (or an update's plan), make numpy and pmtiles importable."""
     bucket_path = prefix.removeprefix("gs://").rstrip("/")
-    files = [*CODE_FILES, "recipe.json", wheel]
+    files = [*CODE_FILES, plan_file, wheel]
     downloads = "\n".join(f'download("{name}", folder / "{name}")' for name in files)
     return f"""python3 - << 'PY'
 import json
@@ -743,7 +748,10 @@ export PYTHONPATH=/tmp/in/lib
 """
 
 
-def batch_job(prefix: str, shape: dict, command: str, tasks: int, wheel: str, run_label: str) -> dict:
+def batch_job(
+    prefix: str, shape: dict, command: str, tasks: int, wheel: str, run_label: str,
+    region: str = cropland.REGION, plan_file: str = "recipe.json",
+) -> dict:
     spec = {
         "maxRunDuration": f"{shape['max_run_seconds']}s",
         "maxRetryCount": shape["max_retries"],
@@ -757,7 +765,7 @@ def batch_job(prefix: str, shape: dict, command: str, tasks: int, wheel: str, ru
                 "container": {
                     "imageUri": cropland.IMAGE,
                     "entrypoint": "sh",
-                    "commands": ["-c", bootstrap(prefix, wheel) + command + "\n"],
+                    "commands": ["-c", bootstrap(prefix, wheel, plan_file) + command + "\n"],
                 }
             }
         ],
@@ -774,11 +782,21 @@ def batch_job(prefix: str, shape: dict, command: str, tasks: int, wheel: str, ru
                     }
                 }
             ],
-            "location": {"allowedLocations": [f"regions/{cropland.REGION}"]},
+            "location": {"allowedLocations": [f"regions/{region}"]},
             "serviceAccount": {"email": cropland.SERVICE_ACCOUNT},
         },
         "logsPolicy": {"destination": "CLOUD_LOGGING"},
     }
+
+
+def pmtiles_wheel(work: Path) -> str:
+    """The pmtiles wheel the Batch tasks install, downloaded once into `work`."""
+    work.mkdir(parents=True, exist_ok=True)
+    wheel_files = list(work.glob("pmtiles-*.whl"))
+    if not wheel_files:
+        subprocess.run([sys.executable, "-m", "pip", "download", "pmtiles", "--no-deps", "-d", str(work)], check=True)
+        wheel_files = list(work.glob("pmtiles-*.whl"))
+    return wheel_files[0].name
 
 
 def job_name(recipe: dict, kind: str, pilot: int | None = None) -> str:
@@ -797,14 +815,7 @@ def command_submit(recipe_path: Path, pilot: int | None, merge: bool, approved: 
     extra = f" --scratch {prefix}" if scratch else ""
     shard_command = SHARD_COMMAND + extra + (f" --sources {sources}" if sources else "")
     work = ROOT / "data" / "tiles" / recipe["id"] / "global"
-    work.mkdir(parents=True, exist_ok=True)
-    wheel_files = list(work.glob("pmtiles-*.whl"))
-    if not wheel_files:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "download", "pmtiles", "--no-deps", "-d", str(work)], check=True
-        )
-        wheel_files = list(work.glob("pmtiles-*.whl"))
-    wheel = wheel_files[0].name
+    wheel = pmtiles_wheel(work)
     if merge:
         command = MERGE_COMMAND + (f" --dest {dest} --keep-scratch" if dest else "") + extra
         command += f" --compare-with {compare_with}" if compare_with else ""
@@ -868,12 +879,51 @@ def command_local(recipe: dict, sources: str, work: Path, top_zoom: int, only: s
         verify_samples=0, keep_scratch=True, publish=False,
     )
     copy(work / "merge" / "cropland.pmtiles", work / "cropland.pmtiles")
+    state = recipe["tiles"].get("state_path")
+    if state and not state.startswith("gs://"):  # a local build keeps its state too, for a local update
+        records = {shard["id"]: read_json(shard_paths(scratch, shard)[1]) for shard in plan}
+        save_state(recipe, plan, records, work / "merge", scratch)
     return stats
+
+
+def command_update(args: argparse.Namespace) -> None:
+    import updates
+
+    if args.command == "update":
+        if not args.snapshot:
+            raise SystemExit("update needs --snapshot")
+        updates.command_update(args.snapshot)
+    elif args.command == "update-submit":
+        if args.to is None:
+            raise SystemExit("update-submit needs --to")
+        updates.command_update_submit(args.to, args.merge, args.approved)
+    elif args.command == "update-local":
+        only = set(args.only.split(",")) if args.only else None
+        recipe = cropland.load_recipe(args.recipe)
+        updates.local_update(
+            cropland.load_recipe(args.previous), recipe, args.sources, args.work, args.top_zoom or recipe["tiles"]["max_zoom"], only,
+            Path(args.compare_with),
+        )
+    else:
+        if os.environ.get(cropland.BATCH_ENV) != "1":
+            raise SystemExit("update-shard and update-merge run as Batch tasks. From this computer use: update-submit")
+        batch = json.loads(args.batch.read_text())
+        index = int(os.environ.get("BATCH_TASK_INDEX", "-1"))
+        if index < 0:
+            raise SystemExit(f"{args.command} needs BATCH_TASK_INDEX")
+        run = updates.run_update_shard if args.command == "update-shard" else updates.run_update_merge_task
+        run(batch, index, args.work, args.scratch)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "submit", "shard", "merge", "local"))
+    parser.add_argument(
+        "command", choices=("plan", "submit", "shard", "merge", "local", "update", "update-submit", "update-shard", "update-merge", "update-local")
+    )
+    parser.add_argument("--snapshot", type=Path, help="update: a new snapshot from corrections.py, under data/corrections/cropland/<date>/")
+    parser.add_argument("--to", type=int, help="update-submit: the version the update makes")
+    parser.add_argument("--batch", type=Path, help="update-shard, update-merge: the plan file a Batch task reads")
+    parser.add_argument("--previous", type=Path, help="update-local: the recipe of the earlier local build")
     parser.add_argument("--recipe", type=Path, default=cropland.ROOT / "cookbook" / "recipes" / "cropland-2024-v2.yaml")
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--index", type=int)
@@ -886,13 +936,20 @@ def main() -> None:
     parser.add_argument("--top-zoom", type=int)
     parser.add_argument("--keep-scratch", action="store_true", help="merge: keep the shard files, so a failed check does not cost a rebuild")
     parser.add_argument("--scratch", help="submit, shard, merge: prefix for code and shards, instead of nature-watch-bucket/scratch")
-    parser.add_argument("--compare-with", help="merge: an earlier archive. Publish only if every tile from zoom 5 up that no correction touches is the same")
+    parser.add_argument(
+        "--compare-with",
+        help="merge: an earlier archive. Publish only if every tile from zoom 5 up that no correction touches is the same. "
+        "update-local: the earlier local build",
+    )
     parser.add_argument("--dest", help="merge: write the archive here instead of tiles.path, to check it before it is published")
     parser.add_argument(
         "--parallelism", type=int, choices=range(1, SHARD_SHAPE["parallelism"] + 1), default=SHARD_SHAPE["parallelism"],
         help="submit: shard machines at once",
     )
     args = parser.parse_args()
+    if args.command.startswith("update"):
+        command_update(args)
+        return
     recipe = cropland.load_recipe(args.recipe)
     if args.command == "plan":
         command_plan(recipe)
