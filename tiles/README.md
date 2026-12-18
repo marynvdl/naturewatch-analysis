@@ -749,3 +749,30 @@ Approved by the user on 16 December 2026, after seeing 2015. Each stage is eight
 `compare_years.py` flagged no year and no 10° tile. The counts are before corrections, which the sprout does not hold.
 
 - **Shards** `tiles-cropland-<year>-v4-shards`, 302 tasks each, one at a time, spot `e2-standard-2`, submitted 17 December 2026 about 05:05 UTC, after a copy of each sprout to the temporary bucket. Output: `gs://nature-watch-scratch-west1/tiles/cropland-<year>-v4/`.
+  - result: all 2,416 tasks succeeded, 62,718–66,805 s wall for each year (17 h 25 min to 18 h 34 min). The merges deleted the shards.
+- **Merges** `tiles-cropland-<year>-v4-merge`, one spot `e2-standard-4` each, two at a time, on 18 December 2026. Each publishes `gs://nature-watch-tiles/cropland/<year>/v4/cropland.pmtiles`.
+
+| Year | Archive bytes | Distinct tile bodies | Shard task time | Merge |
+| --- | ---: | ---: | ---: | ---: |
+| 2016 | 3,233,861,185 | 382,669 | 61,997 s | 412 s |
+| 2017 | 3,233,743,972 | 383,747 | 62,094 s | 436 s |
+| 2018 | 3,241,434,009 | 384,719 | 63,476 s | 431 s |
+| 2019 | 3,255,921,250 | 386,136 | 62,534 s | 429 s |
+| 2020 | 3,270,794,781 | 387,372 | 59,803 s | 432 s |
+| 2021 | 3,289,635,337 | 388,966 | 62,210 s | 436 s |
+| 2022 | 3,308,954,083 | 389,687 | 62,098 s | 435 s |
+| 2023 | 3,319,690,517 | 390,719 | 60,483 s | 436 s |
+
+Every archive has 1,275,734 tiles at zooms 0–11, as 2015 and 2024 do. In each, 16 zoom 8 roots, 4 on corrections, matched the sprout in all 1,188 tiles. The range request returned 206 with `Cache-Control: public, max-age=31536000, immutable`. Shard peaks were 672,772,096–675,745,792 bytes and merge peaks 3,032,338,432–3,081,347,072 bytes. Each year keeps 302 shard records and 302 root tiles, 38,500,263–39,354,755 bytes, at `gs://nature-watch-bucket/tiles/cropland/<year>/v4/`.
+
+- **Clean-up**, 18 December 2026: the temporary bucket `gs://nature-watch-scratch-west1` is deleted, with its grants to the Storage Transfer agent, and so are the transfer jobs `cropland-2015-v4-seed` to `cropland-2023-v4-seed`. Nothing is left running. The 2024 seed transfer job is older and stays.
+
+| Cost of the nine years | |
+| --- | ---: |
+| Sprouts, about 28 machine-hours | about $1.40 |
+| Tiles, about 165 machine-hours of shards and nine merges | about $8.40 |
+| Transfers, about 7.6 GiB a year at $0.02 | about $1.40 |
+| Temporary storage | about $0.25 |
+| **Total** | **about $11.50**, inside the $14 approved |
+
+Machine-hours are priced at the $0.05 an hour that the bill for 16 December gives for spot `e2-standard-2` with its disk and IP address. That day's Compute Engine lines total $3.52 and carry 7.04 GiB of transfer between regions for $0.14. Cloud Storage lines were not in that report, so the transfer line is still the estimate. New storage is about $1.10 a month for the nine archives, sprouts and state.
