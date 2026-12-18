@@ -242,7 +242,7 @@ def upper_levels(
 
 def merge_entries(
     shards: list[dict],
-    shard_files: dict[str, Path | None],
+    shard_files: dict[str, object],
     records: dict[str, dict],
     shard_zoom: int,
     top_zoom: int,
@@ -263,8 +263,13 @@ def merge_entries(
 
     streams = []
     for shard in shards:
-        path = shard_files[shard["id"]]
-        streams.append(_Peek(read_archive(path)) if path is not None else _Peek(iter(())))
+        source = shard_files[shard["id"]]
+        if source is None:
+            streams.append(_Peek(iter(())))
+        elif isinstance(source, (str, Path)):
+            streams.append(_Peek(read_archive(Path(source))))
+        else:  # an iterator of ((z, x, y), bytes), such as a shard read from a published archive
+            streams.append(_Peek(iter(source)))
     seen = [dict() for _ in shards]
     for zoom in range(shard_zoom, top_zoom + 1):
         for shard, stream, counts in zip(shards, streams, seen):

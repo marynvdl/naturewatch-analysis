@@ -17,11 +17,12 @@ import compare_versions  # noqa: E402
 import corrections  # noqa: E402
 import global_cropland as gc  # noqa: E402
 import pyramid  # noqa: E402
+import updates  # noqa: E402
 from test_global import write_cell  # noqa: E402
 
 RECIPES = Path(__file__).resolve().parents[1] / "cookbook" / "recipes"
 V3 = yaml.safe_load((RECIPES / "cropland-2024-v3.yaml").read_text())
-V4 = yaml.safe_load((RECIPES / "cropland-2024-v4.yaml").read_text())
+V4 = yaml.safe_load(updates.current_recipes(RECIPES)[2024].read_text())  # the newest corrected version
 TOP = 7
 
 
@@ -133,7 +134,7 @@ def test_a_shard_digest_ignores_a_distant_correction():
     near, far = row("near", square(25, -25, 25.1, -24.9)), row("far", square(80, 25, 80.1, 25.1))
     assert digest_of(V4, shard, [near]) == digest_of(V4, shard, [near, far])
     assert digest_of(V4, shard, [near]) != digest_of(V4, shard, [far])
-    later = {**V4, "id": "cropland-2024-v5"}
+    later = {**V4, "id": "cropland-2024-v99"}
     assert digest_of(V4, shard, [near]) == digest_of(later, shard, [near]), "a later version keeps the shard"
 
 

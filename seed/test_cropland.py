@@ -18,7 +18,9 @@ RECIPE = yaml.safe_load((Path(__file__).resolve().parents[1] / "cookbook" / "rec
 
 def year_recipe(year):
     recipes = Path(__file__).resolve().parents[1] / "cookbook" / "recipes"
-    return yaml.safe_load((recipes / f"cropland-{year}-v4.yaml").read_text())
+    # The newest corrected version: a corrections update renames the ten recipes (tiles/updates.py).
+    path = max(recipes.glob(f"cropland-{year}-v*.yaml"), key=lambda p: int(p.stem.rsplit("-v", 1)[1]))
+    return yaml.safe_load(path.read_text())
 
 
 def write_tile(path, origin, values, nodata=None, pixel=0.00025, crs="EPSG:4326"):

@@ -789,3 +789,54 @@ The Billing report for 16–31 December 2026, read by the user on 18 December, g
 | Compute Engine, Network Inter Region Data Transfer Out from EMEA to Netherlands | 7.04 | $0.14 | writing archives to `nature-watch-tiles`, which is in `europe-west4` |
 
 Transfer is about a seventh of the bill. Data in `nature-watch-bucket` is read from `europe-west1` at $0.02 a GiB, and every write to it is charged again at $0.02 for replication.
+
+## Corrections updates (Crop Years task 04)
+
+An update takes a new corrections snapshot to every crop year without a full rebuild. `tiles/updates.py` holds it. `global_cropland.py` runs it.
+
+- **What changes.** For each year, a shard is rebuilt when its digest under the new snapshot differs from its digest under the current one. That covers a correction that was added, withdrawn, reshaped, or given other years. A shard no change touches keeps its kept record.
+- **The merge.** All ten years get the next version, so every archive names the new snapshot. Zooms 5–11 of a kept shard are copied from the published archive. A rebuilt shard comes from its new file. Zooms 0–4 are made again from the kept roots and the new ones. The comparison with the published archive must pass before anything is published, with the corrections of both snapshots allowed to explain a change. The new state is written at the new `state_path`. Kept records and roots are copied inside Cloud Storage. The old version is never deleted by the update.
+- **Where.** The jobs run in `europe-west4`, beside `nature-watch-tiles`. The archives then move inside one region. Scratch is `gs://nature-watch-bucket/scratch/tiles/cropland-update-v<N>/<year>/`.
+- **Recipes.** `update` renames the ten recipes with `git mv` to the next version. It changes only the id, the tiles path, the state path and the corrections block. The plan goes to `data/tiles/cropland-update-v<N>/update.json`, and `update-submit` checks the recipes against it.
+
+### Local proof, 18 December 2026
+
+This is the Gonarezhou window, 31.3–32.8° E, 20.8–22.4° S, cut from the 2024 sprout tile `20S_030E` (8,613,685 bytes downloaded), at zooms 0–11. The base is the 16 December snapshot, which has 26 corrections in the window. The test snapshot is local only. It adds one 0.02° block of cropland, withdraws one correction, halves another, and takes 2024 out of a third. All four changes are north of 22° S.
+
+| | Base build | Update | Full rebuild with the test snapshot |
+| --- | ---: | ---: | ---: |
+| Shards built | 4 | 1 (`5-18-17`) | 4 |
+| Wall time | 16.7 s | 6.5 s | 18.1 s |
+| Peak memory | 352 MB | 363 MB | 377 MB |
+| Archive | 701,742 bytes | 703,996 bytes | 703,996 bytes |
+
+The update and the full rebuild are the same file: SHA-256 `5d567716…68cdd`, with the same tiles, header and metadata (`cropland-2024-v5`). Their kept state matches too: the same six files, identical roots and the same shard digests. Against the base, 21 of 145 tiles changed. Two are at zooms 3–4, and every one from zoom 5 up touches a correction. The 3,300 cropland cells inside the new corrections at zoom 11 are clear.
+
+`tiles/test_updates.py` checks the same things on a synthetic window without network.
+
+### Routine
+
+1. Approve several crop corrections in the app, then update once. The cost is mostly per update, not per correction.
+2. Take a snapshot: `python tiles/corrections.py snapshot --linked --dest data/corrections/cropland/<YYYY-MM-DD>/corrections.geojson`.
+3. Plan: `python tiles/global_cropland.py update --snapshot data/corrections/cropland/<date>/corrections.geojson`. It prints the changes, the shards per year and the expected cost. It renames the recipes and writes the plan. If the snapshot changes no shard, it stops and writes nothing.
+4. Write the expected cost here and get approval. List the running Batch jobs first, since every job shares the 32 CPU limit.
+5. Shards: `python tiles/global_cropland.py update-submit --to <N> --approved`. This uploads the snapshot and submits `tiles-cropland-update-v<N>-shards`. Record the job id here, with the status and cancel commands it prints, and return while it runs.
+6. After every shard succeeds: `python tiles/global_cropland.py update-submit --to <N> --merge --approved`. This submits `tiles-cropland-update-v<N>-merge`, one task a year, two at a time. Each task publishes `cropland/<year>/v<N>/cropland.pmtiles` only if its comparison passes.
+7. Commit the renamed recipes and the run record, in one pull request here.
+8. In naturewatch-app, change the version in the `cropland` layer's `tiles.query` in `layers.json`, with a pull request into `develop`.
+9. After develop deploys and reads the new version, ask before deleting the old version's ten archives and its state under `gs://nature-watch-bucket/tiles/cropland/<year>/v<N-1>/`. Then delete the scratch prefix.
+
+### Expected cost of an update
+
+Written on 18 December 2026, from the task 02 bill: spot `e2-standard-2` at $0.049 a machine-hour all-in, and `e2-standard-4` at twice that.
+
+| One new correction touching one shard, in all ten years | |
+| --- | ---: |
+| 10 shard tasks, about 0.15 hours each | about $0.07 |
+| 10 merges, about 15 minutes each on spot `e2-standard-4` | about $0.25 |
+| Transfers: the kept roots read from `nature-watch-bucket`, new state replicated, the sprout tiles the shards read | about $0.02–0.05 |
+| **Total** | **about $0.35** |
+
+Each further touched shard adds about $0.007 a year it covers. Until the old version is deleted, both versions are stored, at about $0.65 a month.
+
+The first hosted update has not run. On 18 December 2026 the approved crop corrections still matched the 16 December snapshot, and none were waiting for review.

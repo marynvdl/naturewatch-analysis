@@ -64,7 +64,15 @@ def well_inside(fixes: list[corrections.Correction], z: int, x: int, y: int, siz
     return result[pad:-pad, pad:-pad]
 
 
-def compare(before: Path, after: Path, fixes: list[corrections.Correction], shard_zoom: int, solid_zoom: int) -> dict:
+def compare(
+    before: Path, after: Path, fixes: list[corrections.Correction], shard_zoom: int, solid_zoom: int,
+    explained: list[corrections.Correction] | None = None,
+) -> dict:
+    """`fixes` must leave no cropland inside them. A changed tile must touch one of `explained`, `fixes` by default.
+
+    An update passes the corrections of both snapshots as `explained`, since a withdrawn one changes tiles too.
+    """
+    explained = fixes if explained is None else explained
     ids_a, off_a, len_a, get_a, _ = verify_v3.read_table(before)
     ids_b, off_b, len_b, get_b, _ = verify_v3.read_table(after)
     first = (4**shard_zoom - 1) // 3  # the first tile id of the shard zoom
@@ -90,7 +98,7 @@ def compare(before: Path, after: Path, fixes: list[corrections.Correction], shar
     for tile, _i, _j in changed:
         z, x, y = verify_v3.tileid_to_zxy(tile)
         by_zoom[z] = by_zoom.get(z, 0) + 1
-        if z >= shard_zoom and not corrections.touching(fixes, gc.shard_bounds({"z": z, "x": x, "y": y})):
+        if z >= shard_zoom and not corrections.touching(explained, gc.shard_bounds({"z": z, "x": x, "y": y})):
             untouched.append([z, x, y])
     if untouched:
         problems.append(f"{len(untouched)} changed tiles touch no correction, first {untouched[:5]}")
