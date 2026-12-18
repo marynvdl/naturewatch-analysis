@@ -388,3 +388,16 @@ The Google and TEMPO cell counts, and `E000N20`'s 9,245 TEMPO built cells, are v
 - **Transfer:** v1 is read once from `nature-watch-bucket` (`EU`) in `europe-west1`, 8.3 GB with the strip margins, about $0.16 at $0.02 a GiB. v2 is about 0.70 of v1 in the pilot, about 5.8 GB written, about $0.11 of replication at $0.02 a GiB. About 1,500 write operations, under $0.01.
 - **Stored:** about 5.8 GB, about $0.13–0.15 a month. v1 stays until the ledger's tally COGs read v2 (the parcel's Deferred list).
 - About $0.60–1.10 in all. The pilot blocks are not reused: the full run writes to `sprouts/buildings/2023/v2/blocks/`, and the pilot objects in scratch are deleted once it is checked.
+
+### Full run
+
+Approved by the user on 18 December 2026 with the expected cost above. Submitted at 17:11 UTC: 48 tasks, 488 blocks, 16 at a time, spot `n2-standard-2`, 30 GB `pd-standard` disk, up to 3 retries a task. The output prefix was empty.
+
+- job: `sprout-buildings-2023-v2-202612181711`, `europe-west1`
+- output: `gs://nature-watch-bucket/sprouts/buildings/2023/v2/blocks/`, `<block>.tif` and `<block>.json`
+- status: `gcloud batch jobs describe sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- tasks: `gcloud batch tasks list --job=sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- totals so far: `python sprout/buildings_v2.py records`
+- after it finishes: `python sprout/buildings_v2.py collect`, then `python sprout/buildings_v2.py check`
+- result: running when written.
