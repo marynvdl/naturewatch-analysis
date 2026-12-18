@@ -56,7 +56,7 @@ REGION = shards.REGION
 WORK = ROOT / "data" / "buildings" / "batch"
 PARALLELISM = 16  # 32 CPUs across all regions (CPUS_ALL_REGIONS), two a machine; E2 allows only 24 in europe-west1
 CODE_FILES = (
-    "buildings/batch.py", "buildings/tiles.py",
+    "buildings/batch.py", "buildings/tiles.py", "buildings/speckle.py",
     "tiles/cropland.py", "tiles/corrections.py", "tiles/global_cropland.py", "tiles/pyramid.py", "tiles/shards.py", "tiles/transcode.py",
 )
 SHAPES = {
@@ -300,6 +300,55 @@ def command_local(recipe: dict, name: str) -> dict:
     }
 
 
+def command_v2check(recipe: dict, name: str) -> dict:
+    """Top-zoom tiles under a window, rendered from its sprout v2 cut (sprout/buildings_v2.py window) with the speckle rule
+    off, against the published archive, read with HTTP range requests. Sprout v2 holds the rule, so they must match."""
+    import functools
+    import urllib.request
+
+    from pmtiles.reader import Reader
+
+    config = settings(recipe)
+    cut = btiles.sprout_path(name).with_name(f"{name}-v2.tif")
+    if not cut.exists():
+        raise SystemExit(f"{cut} is missing: python sprout/buildings_v2.py window {name}")
+    url = "https://storage.googleapis.com/" + recipe["tiles"]["path"].removeprefix("gs://")
+    fetched = {"requests": 0, "bytes": 0}
+
+    @functools.lru_cache(maxsize=64)  # the header and directories are read again for every tile
+    def get_bytes(offset: int, length: int) -> bytes:
+        request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{offset + length - 1}"})
+        body = urllib.request.urlopen(request).read()
+        fetched["requests"] += 1
+        fetched["bytes"] += len(body)
+        return body
+
+    published = Reader(get_bytes)
+    render = btiles.layer(cut)
+    encode = encoder(config)
+    top = config["top_zoom"]
+    fetch, _ = window_tiles(name, top)
+    span = 2 ** (top - btiles.FETCH_ZOOM)
+    same = differ = stored = 0
+    first = []
+    for fx, fy in sorted(fetch):
+        for i in range(span):
+            for j in range(span):
+                x, y = fx * span + i, fy * span + j
+                tile = render(top, x, y)
+                ours = encode(tile) if tile is not None else b""
+                theirs = published.get(top, x, y) or b""
+                stored += bool(theirs)
+                if ours == theirs:
+                    same += 1
+                else:
+                    differ += 1
+                    first.append(f"{top}/{x}/{y}")
+    return {"window": name, "zoom": top, "tiles": same + differ, "published_tiles": stored, "same": same,
+            "different": differ, "first_different": first[:8], "range_requests": fetched["requests"],
+            "bytes_read": fetched["bytes"]}
+
+
 # ---- Batch ------------------------------------------------------------------------------------
 
 
@@ -383,7 +432,7 @@ def load_recipe(path: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "local", "submit", "records", "shard", "merge"))
+    parser.add_argument("command", choices=("plan", "local", "v2check", "submit", "records", "shard", "merge"))
     parser.add_argument("args", nargs="*", help="local: window names; submit: tiles or merge")
     parser.add_argument("--recipe", type=Path, default=btiles.RECIPE)
     parser.add_argument("--plan", type=Path)
@@ -402,6 +451,9 @@ def main() -> None:
     elif args.command == "local":
         for name in args.args or ["kocho-window", "edge-window"]:
             print(json.dumps(command_local(recipe, name)), flush=True)
+    elif args.command == "v2check":
+        for name in args.args or ["kongoussi-window", "bria-window", "kocho-window", "edge-window"]:
+            print(json.dumps(command_v2check(recipe, name)), flush=True)
     elif args.command == "submit":
         if args.args not in (["tiles"], ["merge"]):
             parser.error("submit tiles | submit merge")

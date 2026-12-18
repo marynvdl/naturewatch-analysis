@@ -39,6 +39,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
     loaded = load_recipes()
     assert [name for name, _ in loaded] == [
         "buildings-2023-v1.yaml",
+        "buildings-2023-v2.yaml",
         *[f"cropland-{year}-v{CROP}.yaml" for year in range(2015, 2024)],
         "cropland-2024-v2.yaml",
         "cropland-2024-v3.yaml",

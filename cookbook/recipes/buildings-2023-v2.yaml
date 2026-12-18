@@ -1,0 +1,126 @@
+# Hand-edited catalog for the Buildings 2023 layer, sprout version 2 (Stats Ledger parcel, task 01).
+# Sprout v1 with Google's speckle rule applied once, so the stats, the tiles and pressure read one cleaned layer.
+# Google Open Buildings 2.5D Temporal 2023 where Google has data, otherwise Microsoft TEMPO 2023 Q4.
+# The measurements behind the threshold, the TEMPO rule and the grid are in buildings/README.md.
+# Expected cost and the chosen Google route are in cookbook/README.md.
+id: buildings-2023-v2
+title: Buildings 2023
+year: 2023
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+sources:
+  google:
+    name: Google Open Buildings 2.5D Temporal
+    url: https://sites.research.google/open-buildings/
+    licence: CC BY 4.0
+    bucket: gs://open-buildings-temporal-data
+    # 151 manifests list 627,480 tiles of 25,000 x 25,000 px at 0.5 m in local UTM zones.
+    # A tile's URL is the manifest's uriPrefix followed directly by its uri, with no slash between.
+    manifests: gs://open-buildings-temporal-data/v1/manifests/*_2023_06_30.json
+    manifest_count: 151
+    tile_count: 627480
+    earth_engine: GOOGLE/Research/open-buildings-temporal/v1
+    band: building_presence  # band 3 of each COG, band-interleaved
+    nodata: -99
+    # The seed is read through Earth Engine, not from these COGs. See seeds.google.
+  tempo:
+    name: Microsoft TEMPO global building density
+    url: https://github.com/microsoft/buildings
+    licence: CDLA Permissive 2.0
+    quarter: 2023q4
+    index: https://opendata.aiforgood.ai/building-density/tile_index.gpkg
+    index_layer: tile_index_updated
+    index_column: data_2023q4
+    # Read 16 November 2026: 384 MB, 822,199 rows, every row has a 2023 Q4 URL.
+    index_sha256: c400d21b335d1de8874105141f05ad9d1bff7af11542322191ac33b75d76ab88
+    tile_count: 822199
+    # SHA-256 of the data_2023q4 URLs sorted bytewise (LC_ALL=C), one per line with a trailing newline.
+    # The seed step rebuilds the list from the index and checks this.
+    url_list_sha256: 01ddf4785b0c78d8d145d2c1b60bf6f9e748fab6854f84bfd6ca58c583cb14ce
+    url_pattern: https://opendata.aiforgood.ai/building-density/v1/2023q4/12-39-p3_ensemble_downsampled/L15-{x:04d}E-{y_tms:04d}N.tif
+    # Web Mercator zoom 11 tiles of 256 x 256 px, about 76.4 m. y_tms = 2047 - XYZ y.
+    tile_zoom: 11
+    band: 1  # building density, already a share from 0 to 1
+    nodata: -1
+seeds:
+  google:
+    id: seed-buildings-google-temporal-2023-v1
+    path: gs://nature-watch-bucket/seeds/buildings/google-temporal/2023/v1/
+    # One Earth Engine export per 10 degree block that meets a Google 2023 tile (145 blocks), on the sprout grid.
+    # Value: mean building_presence of the 2023 images, as uint8 (value / 250), 255 where Google has no data.
+    # Earth Engine reads its mean pyramid at the sprout grid. No threshold. Chosen by the user on 17 November 2026.
+    route: earth-engine
+    blocks_deg: 10
+    # The blocks are listed in gee/buildings/google-2023-blocks.json as [west, south].
+    block_count: 145
+    # Named by the block's south-west corner, e.g. W010N00.tif for 10 W to 0, 0 to 10 N.
+    object: "{block}.tif"
+    dtype: uint8
+    scale: 250
+    nodata: 255
+  tempo:
+    id: seed-buildings-tempo-2023q4-v1
+    path: gs://nature-watch-bucket/seeds/buildings/tempo/2023q4/v1/
+    # One Batch job downloads the source tiles and writes one COG per zoom 4 Web Mercator tile.
+    # The source tiles are 822,199 small objects; stored one by one their write charges were about $8.
+    # The mosaics keep TEMPO's grid (EPSG:3857, zoom 11 pixels, about 76.4 m) and band 1 unchanged.
+    # Band 2 of the source is not kept. Pixels with no source tile are nodata.
+    route: batch-mosaic
+    mosaic_zoom: 4
+    # x and y are the XYZ zoom 4 tile. Each mosaic is 32,768 x 32,768 px.
+    object: "z4-{x}-{y}.tif"
+    dtype: float32
+    nodata: -1
+sprout:
+  id: buildings-2023-v2
+  path: gs://nature-watch-bucket/sprouts/buildings/2023/v2/
+  # Built from sprout v1, block by block, not from the seeds. One two-band COG for each v1 block with a COG,
+  # with the same name, grid and options: blocks/<block>.tif, with blocks/<block>.json written after it.
+  # buildings-2023.vrt is the global grid over them. A block without a COG reads share 255, source 0.
+  # The STAC files are collection.json and buildings-2023-v2.json. Script: sprout/buildings_v2.py.
+  from: gs://nature-watch-bucket/sprouts/buildings/2023/v1/buildings-2023.vrt
+  layout: blocks
+  object: "blocks/{block}.tif"
+  vrt: buildings-2023.vrt
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    share:
+      # Fraction of the cell covered by buildings, stored as uint8: share = value / 250.
+      dtype: uint8
+      scale: 250
+      nodata: 255
+    source:
+      dtype: uint8
+      values:
+        none: 0
+        google: 1
+        tempo: 2
+  google:
+    # The share is the seed value: mean building_presence in the cell. Not thresholded.
+    # Over the six Google-covered comparison boxes it is 1.19 times Overture's built area (buildings/README.md).
+    value: mean-presence
+    # A cell is Google where the Earth Engine export is not nodata.
+  tempo:
+    # Band 1 averaged onto the cell. A cell is kept only if a cell within seed_radius_m reaches seed_share.
+    # Otherwise it is 0. This removes TEMPO's low-density false positives on empty land.
+    # The radius is counted in cells: 72 either side, a square window.
+    seed_share: 0.15
+    seed_radius_m: 2000
+  merge: google where covered, otherwise tempo
+  # Google's speckle rule, approved for the tiles on 19 November 2026 (buildings/README.md), applied once here.
+  # On Google cells only (source 1): a cell below the floor is 0, and a cell is 0 unless a Google cell within
+  # seed_radius_cells (2 km, a square) reaches seed_share in v1. Each block reads that margin from its
+  # neighbours. A cell set to 0 keeps source 1. TEMPO cells are as in v1. buildings/speckle.py speckle_rule.
+  google_speckle:
+    floor: 0.012
+    seed_share: 0.15
+    seed_radius_cells: 72
+tiles:
+  # Not rebuilt. The archive was built from sprout v1 with the same speckle rule applied to each tile's read
+  # (cookbook/recipes/buildings-2023-v1.yaml, tiles), and tiles rendered from v2 without the rule are the same
+  # bytes (sprout/README.md, "buildings 2023 v2"). A rebuild from v2 sets the rule off.
+  path: gs://nature-watch-tiles/buildings/2023/v1/buildings.pmtiles
+  built_from: buildings-2023-v1

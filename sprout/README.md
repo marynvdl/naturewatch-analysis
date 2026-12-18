@@ -322,3 +322,120 @@ Read through the published VRT on 19 November 2026 with `python sprout/buildings
 - The cells with no source in Korgalzhyn and Lairg are exactly the cells where task 01 found no TEMPO tile.
 - Ti Tree is 0.0007 km² lower. All of it is in 16 cells of column 108, beside the zoom 11 TEMPO tile seam at column 109: the sprout averages both tiles there and task 01 took one (see the Kansas seam above). The 75 cells that round to 0 hold under 0.0001 km².
 - Lairg is 0.0004 km² higher. Task 01 saw no seed outside its box, and the sprout does, so it keeps 77 more cells (0.0005 km²).
+
+## buildings 2023 v2
+
+`sprout/buildings_v2.py` writes sprout `buildings-2023-v2` from sprout v1 with Google's speckle rule applied once, so the stats, the tiles and pressure read one cleaned layer ([`cookbook/recipes/buildings-2023-v2.yaml`](../cookbook/recipes/buildings-2023-v2.yaml); the rule and why are in [`buildings/README.md`](../buildings/README.md), "Google speckle, resumed"). Stats Ledger parcel, task 01.
+
+```bash
+python sprout/buildings_v2.py window kongoussi-window bria-window kocho-window edge-window   # laptop check, part 1
+python buildings/batch.py v2check                                                           # laptop check, part 2
+python sprout/buildings_v2.py plan                                  # 488 blocks (363 with a v1 COG) in 48 tasks
+python sprout/buildings_v2.py submit --pilot W010N10,E020N00,E000N20 [--approved]
+python sprout/buildings_v2.py records [--pilot]
+python sprout/buildings_v2.py submit [--approved]                   # every block
+python sprout/buildings_v2.py collect                               # the VRT and STAC files, after every block has a record
+python sprout/buildings_v2.py check [--pilot]                       # the comparison boxes
+python -m pytest sprout; python -m pytest buildings; python -m pytest cookbook
+```
+
+**Per block.** One v2 block for each v1 block, with v1's name, grid, bands and COG options. The block is read from the v1 VRT in strips of 1,024 rows, each with 72 more cells on every side, so a seed in the next block or strip counts, and `speckle_rule` (`buildings/speckle.py`, which the tiles import too) is applied: on Google cells only, a cell below 0.012 is 0, and a cell is 0 unless a Google cell within 72 cells, in a square, reaches 0.15 in v1. A cell set to 0 keeps source 1. TEMPO cells and the source band are as in v1. A block without a v1 COG writes only its record. The record adds Google's built cells and share sum before and after, and the cells the floor and the seed each set to 0.
+
+### Laptop check, 18 December 2026
+
+**Against the tiles' cleaned cuts.** The four task 04 windows of `buildings/boxes.yaml` were cleaned from the v1 VRT with `clean_rows`, over the whole extent of each window cut. Each cut equals the VRT, cell for cell. The cleaned cut that the tiles' window flow wrote (`cleaned_path`) applies the rule to the cut alone, so its seeds stop at the cut's edge; inside 72 cells of that edge, every cell sees every seed in both.
+
+| Window | Cells inside the edge | Differ from the cut cleaned by the tiles | Differ in the outer 72 cells | Google built cells, v1 → v2 | Floor / seed set to 0 | Google share sum, v1 → v2 | Read |
+| --- | ---: | ---: | ---: | --- | --- | --- | ---: |
+| Kongoussi | 23,620,038 | 0 | 75 | 615,987 → 436,483 | 178,254 / 1,250 | 50,325 → 49,372 (98.1%) | 1,975,399 B |
+| Bria | 20,667,362 | 0 | 47 | 46,493 → 20,788 | 23,246 / 2,459 | 2,177 → 1,993 (91.5%) | 199,497 B |
+| Kocho | 20,683,546 | 0 | 0 | 20,674 → 328 | 18,497 / 1,849 | 150 → 29 (19.3%) | 129,515 B |
+| Edge | 24,605,438 | 0 | 2 | 20,393 → 11,637 | 7,979 / 777 | 2,162 → 2,102 (97.2%) | 202,162 B |
+
+The outer cells that differ see a seed beyond the cut, which the tiles' per-tile read also sees. No TEMPO cell and no source value changed. The Edge window has 12,474,628 TEMPO cells.
+
+**Against the published tiles.** `buildings/batch.py v2check` renders every zoom 12 tile under each window's zoom 11 tiles from the v2 cut with the rule off, encodes it with the archive's settings, and reads the same tile from `gs://nature-watch-tiles/buildings/2023/v1/buildings.pmtiles` with range requests. All 756 tiles are the same bytes, the 317 the archive stores and the 439 it drops as empty: Kongoussi 196 (195 stored), Bria 168 (78), Kocho 168 (7), Edge 224 (37). The reads were 1,420,721 bytes in 329 range requests, all four windows together. So tiles built from v2 with the rule off would be the archive.
+
+A 1,500 × 1,200 cell block at Kongoussi, built on the laptop with `build_block` through the VRT, equals the window's v2 cut.
+
+### Pilot
+
+Three blocks, approved with the task file for under $0.05: `W010N10` (Kongoussi, 37,441,110 bytes in v1), `E020N00` (Bria and Kocho, 18,338,733) and `E000N20` (Google's edge beside TEMPO, 5,654,694). Submitted 18 December 2026 at 14:50 UTC. One spot `n2-standard-2`, 30 GB `pd-standard`.
+
+- job: `sprout-buildings-2023-v2-pilot-202612181450`, `europe-west1`
+- output: `gs://nature-watch-bucket/scratch/sprout/buildings-2023-v2/pilot/`, `<block>.tif` and `<block>.json`
+- status: `gcloud batch jobs describe sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
+- cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
+- records: `python sprout/buildings_v2.py records --pilot`
+- result: succeeded, run duration 380 s (14:51:47 to 14:58:07 UTC), first attempt. Batch deleted the machine when the task ended.
+
+| Block | v1 bytes | v2 bytes | Google built cells, v1 → v2 | Floor / seed set to 0 | Google share sum, v1 → v2 | TEMPO cells changed | Seconds | Peak memory |
+| --- | ---: | ---: | --- | --- | --- | ---: | ---: | ---: |
+| `W010N10` | 37,441,110 | 26,684,882 | 16,628,751 → 10,764,075 | 5,657,121 / 207,555 | 1,423,862 → 1,388,580 (97.5%) | 0 | 126.8 | 1,919,635,456 |
+| `E020N00` | 18,338,733 | 12,052,103 | 6,609,879 → 3,656,089 | 2,725,579 / 228,211 | 360,707 → 339,620 (94.2%) | 0 | 124.7 | 2,174,771,200 |
+| `E000N20` | 5,654,694 | 4,351,510 | 772,834 → 315,058 | 399,416 / 58,360 | 57,478 → 54,112 (94.1%) | 0 | 123.2 | 2,336,321,536 |
+
+The Google and TEMPO cell counts, and `E000N20`'s 9,245 TEMPO built cells, are v1's. `python sprout/buildings_v2.py pilotcheck`, read through HTTPS on 18 December 2026:
+
+- Every window inside a pilot block equals its v2 cut from the laptop check: Kongoussi 25,040,598 cells, Bria 22,000,946, Kocho 22,018,282, and the 18,044,656 cells of the Edge window west of 10° E, which is the block's east edge. None differ.
+- The outer 72 cells on every side of each block, 11,520,000 a block, equal `clean_rows` over the v1 VRT, whose seeds come from the neighbouring blocks, in share and source. None differ.
+
+### Expected cost of the full run, written 18 December 2026 before it
+
+- **Work:** 488 blocks in 48 tasks of 6–12 blocks; 363 have a v1 COG, all 40,000 × 40,000 cells, and 125 write only a record. The pilot blocks took 123–127 s each whatever their density (5.7–37 MB in v1), so the time is the whole grid read and the dilation, not the bytes. Take 120–180 s a block for the denser blocks up to 359 MB: 12–18 task-hours.
+- **Machine and wall time:** spot `n2-standard-2`, 16 at a time (32 CPUs across all regions, 0 in use), 30 GB `pd-standard`. Peak memory 2.3 GB of 7 GB requested. Three waves of tasks of 15–25 minutes: about 1–1.5 hours.
+- **Compute:** about 14–20 machine-hours with start-up, $0.30–0.80 at spot N2 rates. Disk about $0.03.
+- **Transfer:** v1 is read once from `nature-watch-bucket` (`EU`) in `europe-west1`, 8.3 GB with the strip margins, about $0.16 at $0.02 a GiB. v2 is about 0.70 of v1 in the pilot, about 5.8 GB written, about $0.11 of replication at $0.02 a GiB. About 1,500 write operations, under $0.01.
+- **Stored:** about 5.8 GB, about $0.13–0.15 a month. v1 stays until the ledger's tally COGs read v2 (the parcel's Deferred list).
+- About $0.60–1.10 in all. The pilot blocks are not reused: the full run writes to `sprouts/buildings/2023/v2/blocks/`, and the pilot objects in scratch are deleted once it is checked.
+
+### Full run
+
+Approved by the user on 18 December 2026 with the expected cost above. Submitted at 17:11 UTC: 48 tasks, 488 blocks, 16 at a time, spot `n2-standard-2`, 30 GB `pd-standard` disk, up to 3 retries a task. The output prefix was empty.
+
+- job: `sprout-buildings-2023-v2-202612181711`, `europe-west1`
+- output: `gs://nature-watch-bucket/sprouts/buildings/2023/v2/blocks/`, `<block>.tif` and `<block>.json`
+- status: `gcloud batch jobs describe sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- tasks: `gcloud batch tasks list --job=sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-202612181711 --location=europe-west1 --project=nature-watch-387210`
+- totals so far: `python sprout/buildings_v2.py records`
+- after it finishes: `python sprout/buildings_v2.py collect`, then `python sprout/buildings_v2.py check`
+- result: succeeded, run duration 3,582 s (17:12 to 18:12 UTC), 48 of 48 tasks, each on its first attempt. Only 8 machines ran at a time, not 16: the region allows 8 external addresses (`IN_USE_ADDRESSES`), one a machine, and Batch logged `CODE_GCE_QUOTA_EXCEEDED` while it waited for one. The CPU quotas were not the limit. Batch deleted every machine; `gcloud compute instances list` is empty.
+- `collect` wrote `buildings-2023.vrt`, `collection.json` and `buildings-2023-v2.json` on 18 December 2026 at 20:40 UTC. The pilot objects and the code in `gs://nature-watch-bucket/scratch/sprout/buildings-2023-v2/`, 43,279,293 bytes, were deleted afterwards.
+
+### Global result
+
+| | |
+| --- | --- |
+| Blocks | 488 records; 363 COGs; 125 blocks with no v1 COG wrote only the record |
+| Bytes stored | 7,710,933,791 in the prefix: 7,710,407,499 of COGs (v1: 8,298,520,056), the VRT, the STAC files and the records |
+| Largest block | `E110N30` (eastern China), 358,558,152 bytes, nearly all TEMPO |
+| Google cells | 101,749,685,092, as v1. Above 0: 1,398,072,834 in v1, 1,003,743,396 in v2. The floor set 374,150,464 to 0 and the seed 20,178,974 |
+| Google share sum | 191,791,662 in v1, 189,327,946 in v2 (98.7%), in cells × share |
+| TEMPO cells | 155,110,124,828, of which 4,060,572,082 are above 0, both as v1. No TEMPO cell changed |
+| Block time | 25,835 s summed (7.2 hours), at most 144 s a block (`E080N20`). A block with no Google cell skips the rule, so the 363 blocks took 71 s on average, against 125 s in the Google-heavy pilot |
+| Peak memory | 3,033,120,768 bytes in any block, of 7 GB requested |
+| Cost | 7.22 task-hours of spot `n2-standard-2` plus start-up, about 8–9 machine-hours, about $0.20–0.30, plus about $0.02 of `pd-standard` disk. Reading v1 and writing v2 in the `EU` bucket about $0.30. About $0.50–0.60 in all, under the approved $0.60–1.10. Storage about $0.18 a month at $0.023 per GB, beside v1's $0.19 until v1 is deleted |
+
+### Check against task 01 and v1
+
+Read through the published v2 VRT on 18 December 2026 with `python sprout/buildings_v2.py check`. The v1 column is the check above.
+
+| Box | Source cells (none, Google, TEMPO) | v2 km² | v1 km² | Task 01 km² |
+| --- | --- | ---: | ---: | ---: |
+| kongoussi | 0, 33,852, 0 | 1.2975 | 1.3035 | 1.3042 |
+| mopti | 0, 33,852, 0 | 0.8559 | 0.8577 | 0.8578 |
+| timia | 0, 34,580, 0 | 0.0785 | 0.0793 | 0.0793 |
+| bardai | 0, 35,308, 0 | 0.1284 | 0.1306 | 0.1308 |
+| mueda | 0, 33,488, 0 | 0.9440 | 0.9519 | 0.9525 |
+| bria | 0, 33,124, 0 | 0.7881 | 0.7953 | 0.7959 |
+| in-salah-south | 0, 50,576, 0 | 0.0000 | 0.0001 | not cached |
+| saint-flour | 0, 0, 45,720 | 0.6780 | 0.6780 | 0.6779 |
+| kansas | 0, 0, 60,168 | 0.0918 | 0.0918 | 0.0917 |
+| ti-tree | 0, 0, 51,012 | 0.0232 | 0.0232 | 0.0239 |
+| korgalzhyn | 5,631, 0, 67,809 | 0.3562 | 0.3562 | 0.3563 |
+| lairg | 11,153, 0, 76,975 | 0.0712 | 0.0712 | 0.0708 |
+
+- The TEMPO boxes are v1's to the fourth decimal.
+- The Google settlement boxes lose 0.2–1.7% of v1's built area, the faint cells below the floor at their edges. Task 03b found that a floor of 0.012 keeps 97–99% of real built area in these boxes.
+- in-salah-south, empty desert, goes from 0.0001 km² to 0.
