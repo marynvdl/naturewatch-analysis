@@ -11,6 +11,7 @@ are as in v1. Each block writes its COG, then a JSON record, so a rerun skips fi
   python sprout/buildings_v2.py submit --pilot W010N10,E020N00,E000N20 [--approved]
   python sprout/buildings_v2.py submit [--approved]                   every block
   python sprout/buildings_v2.py records [--pilot]                     totals from the records written so far
+  python sprout/buildings_v2.py pilotcheck                            pilot blocks against the windows and the v1 VRT
   python sprout/buildings_v2.py collect                               the VRT and STAC files, after every block has a record
   python sprout/buildings_v2.py check [--pilot]                       the comparison boxes, as sprout/buildings.py check
 
@@ -269,6 +270,47 @@ def command_window(recipe: dict, name: str) -> dict:
     }
 
 
+def command_pilot_check(recipe: dict, pilot: list[str]) -> list[dict]:
+    """Each pilot block against the v2 window cuts that meet it, and its outer 72 cells on every side against
+    clean_rows over the v1 VRT, where the seeds come from the neighbouring blocks."""
+    floor, seed, radius = speckle_settings(recipe)
+    v1.authorise_reads()
+    vrt = gdal.Open(v1.https(recipe["sprout"]["from"]))
+    cell = recipe["grid"]["pixel_size_deg"]
+    out = []
+    for block in pilot:
+        ds = gdal.Open(v1.https(v1.block_object(recipe, block, "tif", pilot=True)))
+        west, _, _, north, _, _ = ds.GetGeoTransform()
+        bc, br = round((west + 180) / cell), round((90 - north) / cell)
+        w, h = ds.RasterXSize, ds.RasterYSize
+        row = {"block": block, "windows": {}}
+        for cut in sorted(WINDOWS.glob("*-v2.tif")):
+            cds = gdal.Open(str(cut))
+            cw, _, _, cn, _, _ = cds.GetGeoTransform()
+            cc, cr = round((cw + 180) / cell), round((90 - cn) / cell)
+            c0, c1 = max(bc, cc), min(bc + w, cc + cds.RasterXSize)
+            r0, r1 = max(br, cr), min(br + h, cr + cds.RasterYSize)
+            if c1 <= c0 or r1 <= r0:
+                continue
+            ours = ds.GetRasterBand(1).ReadAsArray(c0 - bc, r0 - br, c1 - c0, r1 - r0)
+            theirs = cds.GetRasterBand(1).ReadAsArray(c0 - cc, r0 - cr, c1 - c0, r1 - r0)
+            row["windows"][cut.name.removesuffix("-v2.tif")] = {"cells": int(ours.size), "differ": int((ours != theirs).sum())}
+        edges = {"north": (0, 0, w, radius), "south": (0, h - radius, w, radius),
+                 "west": (0, 0, radius, h), "east": (w - radius, 0, radius, h)}
+        cells = differ = 0
+        for c, r, cols, rows in edges.values():
+            for r_part in range(r, r + rows, 4096):
+                n = min(4096, r + rows - r_part)
+                ours = ds.GetRasterBand(1).ReadAsArray(c, r_part, cols, n)
+                src = ds.GetRasterBand(2).ReadAsArray(c, r_part, cols, n)
+                want = clean_rows(vrt, bc + c, br + r_part, cols, n, floor, seed, radius)
+                cells += ours.size
+                differ += int((ours != want["share"]).sum()) + int((src != want["source"]).sum())
+        row["edge_cells"], row["edge_differ"] = cells, differ
+        out.append(row)
+    return out
+
+
 def command_submit(recipe_path: Path, pilot: list[str] | None, approved: bool) -> None:
     recipe = v1.load_recipe(recipe_path)
     plan = make_plan(recipe, pilot)
@@ -314,7 +356,7 @@ def totals(records) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("plan", "window", "submit", "run", "records", "collect", "check"))
+    parser.add_argument("command", choices=("plan", "window", "pilotcheck", "submit", "run", "records", "collect", "check"))
     parser.add_argument("names", nargs="*", help="window names, for window")
     parser.add_argument("--recipe", type=Path, default=DEFAULT_RECIPE)
     parser.add_argument("--plan", type=Path)
@@ -329,6 +371,9 @@ def main() -> None:
     elif args.command == "window":
         for name in args.names:
             print(json.dumps(command_window(recipe, name)), flush=True)
+    elif args.command == "pilotcheck":
+        for row in command_pilot_check(recipe, pilot or ["W010N10", "E020N00", "E000N20"]):
+            print(json.dumps(row), flush=True)
     elif args.command == "submit":
         command_submit(args.recipe, pilot, args.approved)
     elif args.command == "run":

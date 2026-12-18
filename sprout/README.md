@@ -367,4 +367,24 @@ Three blocks, approved with the task file for under $0.05: `W010N10` (Kongoussi,
 - status: `gcloud batch jobs describe sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
 - cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
 - records: `python sprout/buildings_v2.py records --pilot`
-- result: running when written.
+- result: succeeded, run duration 380 s (14:51:47 to 14:58:07 UTC), first attempt. Batch deleted the machine when the task ended.
+
+| Block | v1 bytes | v2 bytes | Google built cells, v1 → v2 | Floor / seed set to 0 | Google share sum, v1 → v2 | TEMPO cells changed | Seconds | Peak memory |
+| --- | ---: | ---: | --- | --- | --- | ---: | ---: | ---: |
+| `W010N10` | 37,441,110 | 26,684,882 | 16,628,751 → 10,764,075 | 5,657,121 / 207,555 | 1,423,862 → 1,388,580 (97.5%) | 0 | 126.8 | 1,919,635,456 |
+| `E020N00` | 18,338,733 | 12,052,103 | 6,609,879 → 3,656,089 | 2,725,579 / 228,211 | 360,707 → 339,620 (94.2%) | 0 | 124.7 | 2,174,771,200 |
+| `E000N20` | 5,654,694 | 4,351,510 | 772,834 → 315,058 | 399,416 / 58,360 | 57,478 → 54,112 (94.1%) | 0 | 123.2 | 2,336,321,536 |
+
+The Google and TEMPO cell counts, and `E000N20`'s 9,245 TEMPO built cells, are v1's. `python sprout/buildings_v2.py pilotcheck`, read through HTTPS on 18 December 2026:
+
+- Every window inside a pilot block equals its v2 cut from the laptop check: Kongoussi 25,040,598 cells, Bria 22,000,946, Kocho 22,018,282, and the 18,044,656 cells of the Edge window west of 10° E, which is the block's east edge. None differ.
+- The outer 72 cells on every side of each block, 11,520,000 a block, equal `clean_rows` over the v1 VRT, whose seeds come from the neighbouring blocks, in share and source. None differ.
+
+### Expected cost of the full run, written 18 December 2026 before it
+
+- **Work:** 488 blocks in 48 tasks of 6–12 blocks; 363 have a v1 COG, all 40,000 × 40,000 cells, and 125 write only a record. The pilot blocks took 123–127 s each whatever their density (5.7–37 MB in v1), so the time is the whole grid read and the dilation, not the bytes. Take 120–180 s a block for the denser blocks up to 359 MB: 12–18 task-hours.
+- **Machine and wall time:** spot `n2-standard-2`, 16 at a time (32 CPUs across all regions, 0 in use), 30 GB `pd-standard`. Peak memory 2.3 GB of 7 GB requested. Three waves of tasks of 15–25 minutes: about 1–1.5 hours.
+- **Compute:** about 14–20 machine-hours with start-up, $0.30–0.80 at spot N2 rates. Disk about $0.03.
+- **Transfer:** v1 is read once from `nature-watch-bucket` (`EU`) in `europe-west1`, 8.3 GB with the strip margins, about $0.16 at $0.02 a GiB. v2 is about 0.70 of v1 in the pilot, about 5.8 GB written, about $0.11 of replication at $0.02 a GiB. About 1,500 write operations, under $0.01.
+- **Stored:** about 5.8 GB, about $0.13–0.15 a month. v1 stays until the ledger's tally COGs read v2 (the parcel's Deferred list).
+- About $0.60–1.10 in all. The pilot blocks are not reused: the full run writes to `sprouts/buildings/2023/v2/blocks/`, and the pilot objects in scratch are deleted once it is checked.
