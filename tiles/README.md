@@ -250,7 +250,7 @@ Hours are one process. With the zoom 12 work split by 10° tile across 8 tasks i
 
 Memory. The sample keeps every tile in memory. That works for 98 tiles and not for 5 million. The global run has to build one zoom 8 block at a time (a block is the 16 × 16 zoom 12 tiles under one zoom 8 tile) and spill its PNG bytes, then write in tile id order. That is task 05.
 
-Cost. Spot `e2-standard-2` is about $0.03–0.04 an hour, so 18–50 hours is about $0.6–2. Reading the sprout inside the EU region has no egress. 1.5–6 GB in `nature-watch-tiles` is about $0.03–0.12 a month. This is an estimate and needs approval before task 05.
+Cost. Spot `e2-standard-2` is about $0.03–0.04 an hour, so 18–50 hours is about $0.6–2. Reading the sprout from the EU bucket costs $0.02 a GiB (see [Billing check](#billing-check)). 1.5–6 GB in `nature-watch-tiles` is about $0.03–0.12 a month. This is an estimate and needs approval before task 05.
 
 ### Cost of the sample
 
@@ -342,7 +342,7 @@ The shard stays in scratch. A full run skips it, since its settings hash matches
 | Wall time | **about 5 to 7.5 hours**. One machine would be about 24 to 43 hours, the 18 to 50 hours above |
 | Archive | 5.1 million tiles, **1.5 to 6 GB**, as estimated in task 04 (the Limpopo sample is about 1.1 KB a tile, the low end) |
 | Merge | one spot `e2-standard-4`, 12 GB memory, **60 GB disk** (shards, the Writer's tile spool, and the output are each about the archive size, so up to 18 GB at 6 GB), 4 hour limit. About 30 to 60 minutes: download, merge, verify, upload |
-| Cost | shards about $2 to $3 (60 VM hours at about $0.03 to $0.04), merge under $0.20, scratch storage a few cents for a day, archive $0.03 to $0.12 a month. No egress inside the region. Class A operations are in the hundreds |
+| Cost | shards about $2 to $3 (60 VM hours at about $0.03 to $0.04), merge under $0.20, scratch storage a few cents for a day, archive $0.03 to $0.12 a month. Transfer was not counted. Class A operations are in the hundreds |
 
 The pilot measured 31 tiles a second on the real machine (44 on the laptop). If the pilot shard runs slower, the wall time scales with it.
 
@@ -361,7 +361,7 @@ The pilot measured 31 tiles a second on the real machine (44 on the laptop). If 
 | Range request | 206, `Content-Range: bytes 0-126/2814675979`, `Accept-Ranges: bytes` |
 | Cache-Control | `public, max-age=3600` |
 | Wall time end to end | about 3 h 10 min (pilot excluded) |
-| Cost | about 24 VM hours of `e2-standard-2` and 8 minutes of `e2-standard-4`, about $1 (the estimate was $2–3). Storage of the archive about $0.06 a month. No egress |
+| Cost | about 24 VM hours of `e2-standard-2` and 8 minutes of `e2-standard-4`, about $1 (the estimate was $2–3). Storage of the archive about $0.06 a month. Transfer was not counted |
 | Pilot | `tiles-cropland-2024-v2-shards-pilot228`, shard `5-23-14`, 532 s |
 | Scratch | `gs://nature-watch-bucket/scratch/tiles/cropland-2024-v2/` deleted, shards by the merge task, `code/` afterwards by hand |
 | Virtual machines left running | none |
@@ -381,7 +381,7 @@ Code: `tiles/transcode.py` (read v2, write a new encoding, compare, benchmark), 
 | | Choice | Why |
 | --- | --- | --- |
 | Encoding | **Palette PNG, red 1 is cropland** (`palette-r1`): index 0 is RGB 0,0,0, index 1 is RGB 1,0,0, index 2 is nodata with tRNS alpha 0. 1 bit a pixel when a tile has no nodata, 2 bits when it has | Exact in Safari and Chrome through the real map path. **31% smaller than v2** (about 1.95 GB against 2.81 GB). The red channel is 0 or 1 as today, so `classRasterPaint` keeps `raster-color-mix [255, 0, 0, 0]` and task 10 only changes the URL. Fastest to write (0.85 s per 1,000 tiles against 9 s for RGB) |
-| Route | **Transcode v2**, no COG rebuild | Every tile keeps its pixels (checks below). One spot VM in `europe-west1` reads the 2.8 GB archive inside the region, so no egress. About $0.10 |
+| Route | **Transcode v2**, no COG rebuild | Every tile keeps its pixels (checks below). One spot VM in `europe-west1` reads the 2.8 GB archive from `europe-west4`, at $0.02 a GiB. About $0.10 |
 | Tile size | **512 px**, chosen 7 November 2026 | 512 px tiles come from the same transcode (a 512 tile at zoom z is the four v2 tiles at z + 1), not a rebuild. With Chrome's request queue (below) they halve the time to load a view and cut a pan by about 4. They change the tile ids and the zoom range (0 to 11), so stage 2's "same tile ids" check becomes "every v2 tile is a quarter of one v3 tile", and task 10 sets `tileSize: 512` and `maxzoom: 11` |
 | Cache header | `Cache-Control: public, max-age=31536000, immutable` on the v3 object | The path is versioned. Free. Helps a repeat visit. It does not fix the slow first load (measured below) |
 | CORS | No change | No preflight in Chrome or Safari: a single `Range` is a safelisted header |
@@ -528,7 +528,7 @@ Recipe `cookbook/recipes/cropland-2024-v3.yaml` (same seed and sprout as v2). Pa
 | Nodata vs v2 | 1,275,734 tiles, 0 pixels wrong |
 | Sprout sample | 16 zoom-8 roots, 1,360 tiles byte-identical. Opacity error on 15,835,407 graded cells: mean 1.2 points, worst 23.3 |
 | Looked at | Chrome and Safari on macOS, `preview.html`, v2 live against this archive: Zakouma, Swartland, Sahel, Kazakhstan, Iowa, Punjab. Maryn: v3 looks really good. Safari draws v3 cleanly; v2 still shows the pixelated artefact |
-| Cost | about $1–2 (pilot + shards + merge + verify). Storage about $0.07 a month. Copy to the public bucket inside the region, no egress |
+| Cost | about $1–2 (pilot + shards + merge + verify). Storage about $0.07 a month. The copy to the public bucket in `europe-west4` is charged at $0.02 a GiB |
 | Virtual machines left running | none |
 | Scratch | shards kept at `gs://nature-watch-bucket/scratch/tiles/cropland-2024-v3/` until deleted by hand |
 
@@ -578,7 +578,7 @@ What it changes besides cost. The layer would show a share, not a class, so the 
 | Work | 1,357,087 distinct bodies at about 2 ms each on the VM, about 1 hour, then compare every tile through GDAL, about 1.5 hours | about 1.27 million 512 tiles from 5.08 million children, about 2 hours, then compare, about 2 hours |
 | Output | about 1.95 GB | about 1.9 GB |
 | Memory | under 500 MB | under 1 GB |
-| Cost | under $0.15 compute, no egress, about $0.04 a month storage while v2 stays | under $0.25 compute, the same storage |
+| Cost | under $0.15 compute, transfer not counted, about $0.04 a month storage while v2 stays | under $0.25 compute, the same storage |
 
 The check before upload compares every tile, not a sample: tile ids (or quarters at 512), class values and nodata. The upload sets the cache header and checks a 206 Range answer and CORS from `http://localhost:5173` and the app origins. Nothing is written under `v2/`.
 
@@ -770,9 +770,22 @@ Every archive has 1,275,734 tiles at zooms 0–11, as 2015 and 2024 do. In each,
 | Cost of the nine years | |
 | --- | ---: |
 | Sprouts, about 28 machine-hours | about $1.40 |
-| Tiles, about 165 machine-hours of shards and nine merges | about $8.40 |
-| Transfers, about 7.6 GiB a year at $0.02 | about $1.40 |
-| Temporary storage | about $0.25 |
-| **Total** | **about $11.50**, inside the $14 approved |
+| Tiles, about 165 machine-hours of shards and nine merges | about $8.20 |
+| Transfers | about $1.85 |
+| Temporary storage and operations | about $0.25 |
+| **Total** | **about $11.70**, inside the $14 approved |
 
-Machine-hours are priced at the $0.05 an hour that the bill for 16 December gives for spot `e2-standard-2` with its disk and IP address. That day's Compute Engine lines total $3.52 and carry 7.04 GiB of transfer between regions for $0.14. Cloud Storage lines were not in that report, so the transfer line is still the estimate. New storage is about $1.10 a month for the nine archives, sprouts and state.
+New storage is about $1.10 a month for the nine archives, sprouts and state.
+
+#### Billing check
+
+The Billing report for 16–31 December 2026, read by the user on 18 December, gives $12.44 for the project. It covers this run and the end of task 01, and may not yet hold the merges of 18 December. Spot `e2-standard-2` with its disk and IP address cost $0.049 a machine-hour: 211 hours for $10.29. Transfers cost $0.02 a GiB, so the "no egress" estimates in this repo were wrong:
+
+| SKU | GiB | Cost | What it is |
+| --- | ---: | ---: | --- |
+| Cloud Storage, Network Data Transfer GCP Multi-region within Europe | 55.69 | $1.11 | reading `nature-watch-bucket` (`EU` multi-region) from `europe-west1` |
+| Cloud Storage, Network Data Transfer GCP Replication within Europe | 21.89 | $0.44 | writing to `nature-watch-bucket` |
+| Cloud Storage, Network Data Transfer GCP Inter Region within Europe | 7.91 | $0.16 | copying between regions, such as the sprouts into the temporary bucket |
+| Compute Engine, Network Inter Region Data Transfer Out from EMEA to Netherlands | 7.04 | $0.14 | writing archives to `nature-watch-tiles`, which is in `europe-west4` |
+
+Transfer is about a seventh of the bill. Data in `nature-watch-bucket` is read from `europe-west1` at $0.02 a GiB, and every write to it is charged again at $0.02 for replication.

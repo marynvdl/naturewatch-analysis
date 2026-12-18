@@ -89,7 +89,7 @@ The seed is 5,289,882,209 bytes for 356,800,000,000 source pixels, about 15 byte
 
 One tile is 1.6 GB uncompressed. The process keeps two sources open and a 512 MB cache, on a machine with 16 GB of RAM. The request is 12 GB for the task.
 
-Spot `e2-standard-4` is about $0.08 an hour. A 100 GB balanced disk is about $0.10 per GB-month, so a few hours of disk is a few cents. Reading the seed in the same EU bucket has no egress. Keeping a 12 GB COG is about $0.02 per GB-month, under $0.30 a month.
+Spot `e2-standard-4` is about $0.08 an hour. A 100 GB balanced disk is about $0.10 per GB-month, so a few hours of disk is a few cents. Reading the seed from the EU bucket costs $0.02 a GiB (see the billing check in [`tiles/README.md`](../tiles/README.md#billing-check)). Keeping a 12 GB COG is about $0.02 per GB-month, under $0.30 a month.
 
 This estimate was too low on time. The run is expected to take 8–9 hours, not a few. One clean run is about $0.85. A spot interruption restarts the task from the tiles, because nothing is uploaded or saved before the end, so a retry would roughly double that to about $1.70.
 
@@ -171,7 +171,7 @@ Level 9 is 13% smaller and 5.3 times slower. The benchmark's 3.4 minute guess fo
 
 ### Expected cost (not measured)
 
-Per tile: copy 5–68 MB, two counting passes over 1.6 Gpx, compress, upload. The pilot measured the densest tile at 53 s of build at level 6, so the worst case is about 223 minutes and the likely total is about 2 compute hours. On spot `e2-standard-2` at about $0.03–0.04 an hour that is under $0.10. With 20 tasks in parallel (the project quota is 24 VMs) the wall time is about 20–40 minutes. Disk is 30 GB per task, for hours. Reading the seed in the same EU bucket has no egress. The output is about 4–5 GB, about $0.10 a month.
+Per tile: copy 5–68 MB, two counting passes over 1.6 Gpx, compress, upload. The pilot measured the densest tile at 53 s of build at level 6, so the worst case is about 223 minutes and the likely total is about 2 compute hours. On spot `e2-standard-2` at about $0.03–0.04 an hour that is under $0.10. With 20 tasks in parallel (the project quota is 24 VMs) the wall time is about 20–40 minutes. Disk is 30 GB per task, for hours. Reading the seed from the EU bucket costs $0.02 a GiB (see the billing check in [`tiles/README.md`](../tiles/README.md#billing-check)). The output is about 4–5 GB, about $0.10 a month.
 
 A first run of one dense tile is the cheap way to replace the guess with a measurement. Nothing is submitted until the cost is approved.
 
@@ -268,7 +268,7 @@ Two blocks, approved with the task file for under $0.05: `E000N20` (Google's edg
 - **Machine:** spot `e2-standard-2`, 7 GB requested, peak 2.7 GB in the pilot. 50 GB `pd-standard` disk.
 - **Compute:** about $1.50–2.00 at $0.03–0.04 an hour. Disk about $0.15. A preempted task resumes from its last finished block.
 - **Stored:** a sparse Google block is a few MB, and a dense TEMPO block like `E000N40` is 158 MB. The Google seed is 5.0 GB over 145 blocks, and perhaps 60–100 TEMPO blocks are dense, so about 10–25 GB, $0.25–0.60 a month at $0.023 per GB.
-- **Transfer:** the seeds and the sprout are all in `nature-watch-bucket` (EU), read from `europe-west1`, so no egress. About 1,000 write operations, under $0.01.
+- **Transfer:** the seeds and the sprout are all in `nature-watch-bucket` (EU), read from `europe-west1` at $0.02 a GiB, and writes are charged $0.02 a GiB for replication (see the billing check in [`tiles/README.md`](../tiles/README.md#billing-check)). About 1,000 write operations, under $0.01.
 - About $2.50 at most in all, with storage of $0.25–0.60 a month after it. The pilot objects in the scratch prefix are deleted once the full run is checked.
 
 ### Full run
@@ -296,7 +296,7 @@ Approved by the user on 18 November 2026 with the expected cost above. Submitted
 | TEMPO cells | 155,110,124,828, of which 4,060,572,082 are above 0. The seed rule set 192,734,912 cells to 0 |
 | Block time | 145,566 s summed (40.4 hours), 124–558 s a block, slowest `E170N50` |
 | Peak memory | 2,914,246,656 bytes in any block, of 7 GB requested |
-| Cost | about 41.5 machine-hours of spot `e2-standard-2` at $0.03–0.04, about $1.25–1.65, plus about $0.11 of `pd-standard` disk. Inside the approved $2.50. Storage about $0.19 a month at $0.023 per GB. No egress |
+| Cost | about 41.5 machine-hours of spot `e2-standard-2` at $0.03–0.04, about $1.25–1.65, plus about $0.11 of `pd-standard` disk. Inside the approved $2.50. Storage about $0.19 a month at $0.023 per GB. Transfer was not counted |
 
 ### Check against task 01
 
