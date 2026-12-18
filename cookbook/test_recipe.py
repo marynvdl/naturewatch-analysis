@@ -29,6 +29,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
     loaded = load_recipes()
     assert [name for name, _ in loaded] == [
         "buildings-2023-v1.yaml",
+        *[f"cropland-{year}-v4.yaml" for year in range(2015, 2024)],
         "cropland-2024-v2.yaml",
         "cropland-2024-v3.yaml",
         "cropland-2024-v4.yaml",
@@ -325,3 +326,29 @@ def test_the_mines_recipe_names_its_sources_bands_and_tiles():
     merge = recipe["tiles"]["merge"]
     assert sorted(merge["kind_order"]) == sorted(["mine", "quarry", "mine_waste", "ash", "landfill"])
     assert merge["card"] == ["names", "operators", "resources", "area_km2"]
+
+
+def test_the_ten_version_4_recipes_differ_only_in_the_year_and_the_seed_path():
+    loaded = dict(load_recipes())
+
+    def without_year(value, year):
+        if isinstance(value, dict):
+            return {key: without_year(item, year) for key, item in value.items()}
+        if isinstance(value, list):
+            return [without_year(item, year) for item in value]
+        if isinstance(value, str):
+            return value.replace(str(year), "<year>")
+        return value
+
+    def shape(year):
+        recipe = loaded[f"cropland-{year}-v4.yaml"]
+        assert recipe["year"] == year
+        seed = {key: item for key, item in recipe["seed"].items() if key not in ("id", "path")}
+        return without_year({**recipe, "year": None, "seed": seed}, year)
+
+    for year in range(2015, 2024):
+        recipe = loaded[f"cropland-{year}-v4.yaml"]
+        assert shape(year) == shape(2024), year
+        assert recipe["seed"]["id"] == f"seed-cropland-glad-{year}-v1"
+        assert recipe["seed"]["path"] == f"gs://nature-watch-scratch-west1/seeds/cropland/glad/{year}/v1/"
+        assert recipe["tiles"]["path"] == f"gs://nature-watch-tiles/cropland/{year}/v4/cropland.pmtiles"

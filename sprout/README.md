@@ -204,6 +204,20 @@ Second submit, about 08:12 UTC: DEFLATE level 6, 20 tasks in parallel, up to 3 r
 - Output: `gs://nature-watch-bucket/sprouts/cropland/2024/v2/cropland-2024.vrt`, `collection.json`, `cropland-2024.json`, and `tiles/` with 223 `.tif` and 223 `.json`.
 - Spot check: the VRT is 1,400,000 × 520,000 pixels, origin −170, 70, pixel 0.00025°, nodata 255, version `v2`, class values `cropland:1,not_cropland:0,nodata:255`. A 2000 × 2000 window in `30N_080E` read through the VRT equals the seed tile remapped by hand. The window was read from a local copy of the VRT and two tiles, because GDAL on this laptop cannot read `/vsigs/` from this account. A read of the VRT over `/vsigs/` is still unchecked and is the first thing Facts and Tiles need.
 
+## cropland 2015–2023 (Crop Years task 02)
+
+The same per-tile run as 2024 version 2. `submit` runs at most 8 machines at once, and `--parallelism` lowers that.
+
+```bash
+python sprout/cropland.py submit  --recipe cookbook/recipes/cropland-2015-v4.yaml [--parallelism N]
+python sprout/cropland.py collect --recipe cookbook/recipes/cropland-2015-v4.yaml
+python sprout/compare_years.py 2015 2024
+```
+
+`compare_years.py` reads the tile records and compares cropland pixels between neighbouring years in its list. It flags a change above 5% for the world, or above 20% in a 10° tile with at least 10 million cropland pixels in either year. These are pixel counts, not areas.
+
+**Laptop check, 16 December 2026.** `20S_030E` built from the publisher's file for three years. Each file had the recipe's grid and only the values 0 and 100. Cropland pixels: 28,999,676 in 2015, 30,763,583 in 2019, 31,622,047 in 2023, and 31,927,903 in the stored 2024 sprout.
+
 ## buildings 2023
 
 `sprout/buildings.py` merges the two seeds of [`cookbook/recipes/buildings-2023-v1.yaml`](../cookbook/recipes/buildings-2023-v1.yaml) into sprout `buildings-2023-v1`. The seeds are described in [`seed/README.md`](../seed/README.md).

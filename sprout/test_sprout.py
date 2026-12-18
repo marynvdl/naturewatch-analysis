@@ -464,7 +464,9 @@ def test_the_tile_job_is_one_retried_spot_task_per_tile():
     job = cropland.tile_batch_job(GLOBAL, prefix, shape)
     group = job["taskGroups"][0]
     assert group["taskCount"] == str(len(GLOBAL["seed"]["tiles"])) == "223"
-    assert group["parallelism"] == str(shape["parallelism"])
+    assert group["parallelism"] == str(shape["parallelism"]) == "8"
+    one = cropland.tile_batch_job(GLOBAL, prefix, {**shape, "parallelism": 1})
+    assert one["taskGroups"][0]["parallelism"] == "1"
     spec = group["taskSpec"]
     assert spec["maxRetryCount"] == 3
     assert spec["lifecyclePolicies"] == [

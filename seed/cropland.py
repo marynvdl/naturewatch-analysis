@@ -16,11 +16,15 @@ that path in place. `check` submits a GDAL check on a spot machine in
 europe-west1. Neither command downloads the tile set to the laptop, and neither
 writes a clip.
 
+`manifest` writes each stored file's name, size and checksum beside the sprout,
+so a seed can be deleted after its sprout is checked.
+
 Examples
   python seed/cropland.py sample
   python seed/cropland.py run
   python seed/cropland.py transfer --recipe cookbook/recipes/cropland-2024-v2.yaml
   python seed/cropland.py check --recipe cookbook/recipes/cropland-2024-v2.yaml
+  python seed/cropland.py manifest --recipe cookbook/recipes/cropland-2015-v4.yaml
 """
 from __future__ import annotations
 
@@ -52,9 +56,6 @@ MACHINE = "e2-standard-2"
 SERVICE_ACCOUNT = "637146989512-compute@developer.gserviceaccount.com"
 TRANSFER_AGENT = "project-637146989512@storage-transfer-service.iam.gserviceaccount.com"
 V1_PREFIX = "gs://nature-watch-bucket/seeds/cropland/glad/2024/v1/"
-SCRATCH = "gs://nature-watch-bucket/scratch/seed/cropland-2024-v2/"
-TRANSFER_JOB = "cropland-2024-v2-seed"
-CHECK_JOB = "seed-cropland-glad-2024-v2"
 BATCH_ENV = "NATUREWATCH_SEED_BATCH"
 # 223 exact histograms. A short limit would stop a slow tile.
 CHECK_RUN_SECONDS = "43200s"
@@ -634,12 +635,22 @@ def list_prefix(prefix: str) -> str:
     return result.stdout
 
 
-def transfer_job_body(list_object: str, destination: str) -> dict:
+def scratch_prefix(recipe: dict) -> str:
+    """The URL list and the check's code, in the bucket that holds the seed."""
+    bucket, _ = split_gs(seed_prefix(recipe["seed"]["path"]))
+    return f"gs://{bucket}/scratch/seed/{recipe['id']}/"
+
+
+def transfer_job_name(recipe: dict) -> str:
+    return f"{recipe['id']}-seed"
+
+
+def transfer_job_body(recipe: dict, list_object: str) -> dict:
     """A private URL list. This gcloud version treats gs:// as a bucket source."""
-    bucket, prefix = split_gs(seed_prefix(destination))
+    bucket, prefix = split_gs(seed_prefix(recipe["seed"]["path"]))
     return {
-        "name": f"transferJobs/{TRANSFER_JOB}",
-        "description": "GLAD cropland 2024 global seed from cropland-2024-v2",
+        "name": f"transferJobs/{transfer_job_name(recipe)}",
+        "description": f"GLAD cropland {recipe['year']} global seed from {recipe['id']}",
         "status": "ENABLED",
         "projectId": PROJECT,
         "transferSpec": {
@@ -663,8 +674,8 @@ def user_access_token() -> str:
     return token
 
 
-def create_transfer_job(list_object: str, destination: str) -> dict:
-    body = transfer_job_body(list_object, destination)
+def create_transfer_job(recipe: dict, list_object: str) -> dict:
+    body = transfer_job_body(recipe, list_object)
     request = urllib.request.Request(
         "https://storagetransfer.googleapis.com/v1/transferJobs",
         data=json.dumps(body).encode(),
@@ -683,12 +694,13 @@ def create_transfer_job(list_object: str, destination: str) -> dict:
         raise SystemExit(f"transfer job was not created: {error.code} {detail}") from error
 
 
-def transfer_agent_grants() -> list[list[str]]:
-    """Let the transfer agent read the URL list and write the version 2 prefix.
+def transfer_agent_grants(recipe: dict) -> list[list[str]]:
+    """Let the transfer agent read the URL list and write the seed prefix.
 
     Legacy bucket writer does not include storage.objects.get. The private URL
     list and an overwrite setting of never both need that read.
     """
+    bucket, _ = split_gs(seed_prefix(recipe["seed"]["path"]))
     member = f"--member=serviceAccount:{TRANSFER_AGENT}"
     roles = ("roles/storage.legacyBucketWriter", "roles/storage.objectViewer")
     return [
@@ -696,7 +708,7 @@ def transfer_agent_grants() -> list[list[str]]:
             "storage",
             "buckets",
             "add-iam-policy-binding",
-            "gs://nature-watch-bucket",
+            f"gs://{bucket}",
             member,
             f"--role={role}",
         ]
@@ -704,14 +716,14 @@ def transfer_agent_grants() -> list[list[str]]:
     ]
 
 
-def print_transfer_followup() -> None:
+def print_transfer_followup(job: str) -> None:
     print(
-        f"status: gcloud transfer jobs describe {TRANSFER_JOB} --project={PROJECT}",
+        f"status: gcloud transfer jobs describe {job} --project={PROJECT}",
         flush=True,
     )
     print(
         "operations: gcloud transfer operations list "
-        f"--job-names={TRANSFER_JOB} --project={PROJECT}",
+        f"--job-names={job} --project={PROJECT}",
         flush=True,
     )
     print(
@@ -720,20 +732,20 @@ def print_transfer_followup() -> None:
         flush=True,
     )
     print(
-        f"delete job: gcloud transfer jobs delete {TRANSFER_JOB} --project={PROJECT}",
+        f"delete job: gcloud transfer jobs delete {job} --project={PROJECT}",
         flush=True,
     )
 
 
-def print_check_followup() -> None:
+def print_check_followup(job: str) -> None:
     print(
         "status: gcloud batch jobs describe "
-        f"{CHECK_JOB} --location={REGION} --project={PROJECT}",
+        f"{job} --location={REGION} --project={PROJECT}",
         flush=True,
     )
     print(
         "cancel: gcloud batch jobs delete "
-        f"{CHECK_JOB} --location={REGION} --project={PROJECT}",
+        f"{job} --location={REGION} --project={PROJECT}",
         flush=True,
     )
 
@@ -919,16 +931,17 @@ def command_transfer(recipe: dict, work: Path) -> None:
             "The transfer does not overwrite them."
         )
     gcloud(["services", "enable", "storagetransfer.googleapis.com"])
-    for grant in transfer_agent_grants():
+    for grant in transfer_agent_grants(recipe):
         gcloud(grant)
-    list_object = gs_join(SCRATCH, "urls.tsv")
+    list_object = gs_join(scratch_prefix(recipe), "urls.tsv")
     upload(tsv_path, list_object)
-    created = create_transfer_job(list_object, destination)
+    created = create_transfer_job(recipe, list_object)
     print(json.dumps(created, indent=2), flush=True)
-    print(f"submitted {created.get('name', TRANSFER_JOB)}", flush=True)
+    gcloud(["transfer", "jobs", "run", transfer_job_name(recipe)])  # a job with no schedule does not start by itself
+    print(f"submitted {created.get('name', transfer_job_name(recipe))}", flush=True)
     print(f"url list {list_object}", flush=True)
     print(f"destination {destination}", flush=True)
-    print_transfer_followup()
+    print_transfer_followup(transfer_job_name(recipe))
 
 
 def command_verify(recipe: dict, work: Path) -> None:
@@ -980,17 +993,61 @@ def command_check(recipe: dict) -> None:
     gcloud(["services", "enable", "batch.googleapis.com"])
     work = ROOT / "data" / "seed" / recipe["id"]
     work.mkdir(parents=True, exist_ok=True)
+    scratch, job = scratch_prefix(recipe), recipe["seed"]["id"]
     recipe_json = work / "recipe.json"
     recipe_json.write_text(json.dumps(recipe) + "\n")
-    upload(Path(__file__).resolve(), gs_join(SCRATCH, "cropland.py"))
-    upload(recipe_json, gs_join(SCRATCH, "recipe.json"))
-    config = batch_job(SCRATCH)
+    upload(Path(__file__).resolve(), gs_join(scratch, "cropland.py"))
+    upload(recipe_json, gs_join(scratch, "recipe.json"))
+    config = batch_job(scratch)
     config_path = work / "batch_job.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
     print(config_path.read_text(), flush=True)
-    gcloud(["batch", "jobs", "submit", CHECK_JOB, f"--location={REGION}", f"--config={config_path}"])
-    print(f"submitted {CHECK_JOB} in {REGION}", flush=True)
-    print_check_followup()
+    gcloud(["batch", "jobs", "submit", job, f"--location={REGION}", f"--config={config_path}"])
+    print(f"submitted {job} in {REGION}", flush=True)
+    print_check_followup(job)
+
+
+def seed_manifest(recipe: dict, objects: list[dict]) -> dict:
+    """Name, size and checksum of every recipe tile in the seed. A missing tile or checksum stops it."""
+    prefix = seed_prefix(recipe["seed"]["path"])
+    stored = {item["name"]: item for item in objects}
+    _, folder = split_gs(prefix)
+    files = []
+    for tile in recipe["seed"]["tiles"]:
+        url = tile_url(recipe, tile)
+        item = stored.get(folder + transferred_object_name(url)) or stored.get(folder + tile)
+        if item is None:
+            raise SystemExit(f"missing {tile} in {prefix}. No manifest is written.")
+        if not item.get("md5_hash") or not item.get("crc32c_hash"):
+            raise SystemExit(f"{tile} has no checksum. No manifest is written.")
+        files.append(
+            {"tile": tile, "url": url, "bytes": int(item["size"]), "md5": item["md5_hash"], "crc32c": item["crc32c_hash"]}
+        )
+    return {
+        "seed": recipe["seed"]["id"],
+        "year": recipe["year"],
+        "checksums": "base64, as Cloud Storage gives them",
+        "files": files,
+        "bytes": sum(item["bytes"] for item in files),
+    }
+
+
+def command_manifest(recipe: dict, work: Path) -> None:
+    require_transfer_recipe(recipe)
+    listed = subprocess.run(
+        [
+            "gcloud", "storage", "objects", "list", seed_prefix(recipe["seed"]["path"]) + "**",
+            "--format=json(name,size,md5_hash,crc32c_hash)", f"--project={PROJECT}",
+        ],
+        check=True, text=True, capture_output=True,
+    )
+    manifest = seed_manifest(recipe, json.loads(listed.stdout))
+    work.mkdir(parents=True, exist_ok=True)
+    path = work / "seed-manifest.json"
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    destination = recipe["sprout"]["path"].rsplit("/", 1)[0] + "/seed-manifest.json"
+    upload(path, destination)
+    print(f"manifest {destination}: {len(manifest['files'])} files, {manifest['bytes']} bytes", flush=True)
 
 
 def gcloud(args: list[str]) -> subprocess.CompletedProcess:
@@ -1001,7 +1058,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("sample", "fetch", "clip", "upload", "run", "transfer", "check", "verify"),
+        choices=("sample", "fetch", "clip", "upload", "run", "transfer", "check", "verify", "manifest"),
     )
     parser.add_argument("--recipe", type=Path, default=DEFAULT_RECIPE)
     parser.add_argument("--work", type=Path, default=None)
@@ -1012,7 +1069,7 @@ def main() -> None:
         require_laptop_recipe(recipe)
     if args.work is not None:
         work = args.work
-    elif args.command in ("transfer", "check", "verify"):
+    elif args.command in ("transfer", "check", "verify", "manifest"):
         work = ROOT / "data" / "seed" / recipe["id"]
     else:
         work = DEFAULT_WORK
@@ -1038,6 +1095,8 @@ def main() -> None:
         command_transfer(recipe, work)
     elif args.command == "check":
         command_check(recipe)
+    elif args.command == "manifest":
+        command_manifest(recipe, work)
     elif args.command == "verify":
         command_verify(recipe, work)
     else:

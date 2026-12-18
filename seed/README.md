@@ -82,6 +82,17 @@ The successful operation started at `2026-10-30T09:58:08Z` and ended at `2026-10
 
 The check `seed-cropland-glad-2024-v2` was submitted at `2026-10-30T11:15:57Z`, reached `RUNNING` at `2026-10-30T11:16:48Z`, and `SUCCEEDED` at `2026-10-30T11:27:11Z`. The process took 619.6 seconds and peaked at 698,060,800 bytes. It checked 223 tiles. Each is `EPSG:4326`, `0.00025°`, uint8, with no nodata flag. Every pixel is `0` or `100`, and `100` appears in the set. The prefix still holds 5,289,882,209 bytes, one copy of each tile, now at the flat file name. Batch reports no virtual machine left for that job. The version 1 seed was not changed.
 
+## cropland 2015–2023 (Crop Years task 02)
+
+The nine recipes `cropland-<year>-v4.yaml` keep the seed in a temporary bucket, `gs://nature-watch-scratch-west1`. There is no separate check job, because the sprout checks every tile.
+
+```bash
+python seed/cropland.py transfer --recipe cookbook/recipes/cropland-2015-v4.yaml
+python seed/cropland.py manifest --recipe cookbook/recipes/cropland-2015-v4.yaml   # after the transfer
+```
+
+`manifest` writes each file's name, size and checksum to `seed-manifest.json` in the year's sprout folder. It stops if a tile is missing. Delete a seed only after its manifest and all 223 sprout records are stored. The expected cost of the whole run is in [`tiles/README.md`](../tiles/README.md).
+
 ## buildings 2023
 
 `seed/buildings.py` writes the TEMPO seed and checks both seeds of `cookbook/recipes/buildings-2023-v1.yaml`. The Google seed is written first, by Earth Engine, with [`gee/buildings/export_google.py`](../gee/buildings/export_google.py).

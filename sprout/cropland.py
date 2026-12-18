@@ -52,6 +52,7 @@ SCRATCH = "gs://nature-watch-bucket/scratch/sprout/cropland-2024/"
 BATCH_ENV = "NATUREWATCH_SPROUT_BATCH"
 # Stop adding overviews once the longest side is this many pixels or fewer.
 OVERVIEW_MIN = 512
+MAX_PARALLELISM = 8  # machines. The project has 32 CPUs in all, and other jobs share them
 
 DTYPE_NAME = {gdal.GDT_Byte: "uint8"}
 
@@ -753,7 +754,7 @@ def job_shape(recipe: dict) -> dict:
             "disk_gb": 30,
             "max_run_seconds": 7200,
             "dataset_pool_size": "16",
-            "parallelism": 20,  # the project allows 24 VMs at once in europe-west1
+            "parallelism": MAX_PARALLELISM,
             "max_retries": 3,
         }
     if "clip" in recipe["seed"]:
@@ -1337,7 +1338,7 @@ def tile_batch_job(recipe: dict, script_prefix: str, shape: dict) -> dict:
     return job
 
 
-def command_submit(recipe_path: Path, pilot: str | None = None) -> None:
+def command_submit(recipe_path: Path, pilot: str | None = None, parallelism: int = MAX_PARALLELISM) -> None:
     recipe = load_recipe(recipe_path)
     per_tile = is_per_tile(recipe)
     if pilot and not per_tile:
@@ -1349,6 +1350,8 @@ def command_submit(recipe_path: Path, pilot: str | None = None) -> None:
         require_destination(recipe)
         job_id = recipe["sprout"]["id"]
     shape = job_shape(recipe)
+    if per_tile:
+        shape["parallelism"] = parallelism
     prefix = scratch_prefix(recipe)
     gcloud(["services", "enable", "batch.googleapis.com"])
     if not per_tile:
@@ -1427,10 +1430,14 @@ def main() -> None:
         default=None,
         help="submit a one-task job that times this tile at each level and writes no output",
     )
+    parser.add_argument(
+        "--parallelism", type=int, choices=range(1, MAX_PARALLELISM + 1), default=MAX_PARALLELISM,
+        help="submit, per tile: machines at once",
+    )
     args = parser.parse_args()
     started = time.perf_counter()
     if args.command == "submit":
-        command_submit(args.recipe, args.pilot)
+        command_submit(args.recipe, args.pilot, args.parallelism)
     elif args.command == "pilot":
         if not args.tile:
             raise SystemExit("pilot needs --tile")

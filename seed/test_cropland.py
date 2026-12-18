@@ -7,12 +7,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 from osgeo import gdal, osr
 
 import cropland
 
 RECIPE = yaml.safe_load((Path(__file__).resolve().parents[1] / "cookbook" / "recipes" / "cropland-2024.yaml").read_text())
+
+
+def year_recipe(year):
+    recipes = Path(__file__).resolve().parents[1] / "cookbook" / "recipes"
+    return yaml.safe_load((recipes / f"cropland-{year}-v4.yaml").read_text())
 
 
 def write_tile(path, origin, values, nodata=None, pixel=0.00025, crs="EPSG:4326"):
@@ -173,10 +179,8 @@ def test_an_existing_tile_is_recognised_and_a_marker_is_not():
 
 
 def test_the_transfer_job_does_not_overwrite_and_does_not_target_version_1():
-    body = cropland.transfer_job_body(
-        "gs://nature-watch-bucket/scratch/seed/cropland-2024-v2/urls.tsv",
-        GLOBAL["seed"]["path"],
-    )
+    assert cropland.scratch_prefix(GLOBAL) == "gs://nature-watch-bucket/scratch/seed/cropland-2024-v2/"
+    body = cropland.transfer_job_body(GLOBAL, cropland.scratch_prefix(GLOBAL) + "urls.tsv")
     spec = body["transferSpec"]
     assert spec["httpDataSource"]["listUrl"].endswith("/urls.tsv")
     assert spec["gcsDataSink"] == {
@@ -184,13 +188,44 @@ def test_the_transfer_job_does_not_overwrite_and_does_not_target_version_1():
         "path": "seeds/cropland/glad/2024/v2/",
     }
     assert spec["transferOptions"]["overwriteWhen"] == "NEVER"
-    assert body["name"] == f"transferJobs/{cropland.TRANSFER_JOB}"
+    assert body["name"] == "transferJobs/cropland-2024-v2-seed"
     assert "v1" not in spec["gcsDataSink"]["path"]
-    grants = cropland.transfer_agent_grants()
+    grants = cropland.transfer_agent_grants(GLOBAL)
     roles = [grant[-1] for grant in grants]
     assert all(f"--member=serviceAccount:{cropland.TRANSFER_AGENT}" in grant for grant in grants)
     assert "--role=roles/storage.legacyBucketWriter" in roles
     assert "--role=roles/storage.objectViewer" in roles
+    assert all("gs://nature-watch-bucket" in grant for grant in grants)
+
+
+def test_a_new_year_transfers_into_the_temporary_bucket():
+    recipe = year_recipe(2015)
+    body = cropland.transfer_job_body(recipe, cropland.scratch_prefix(recipe) + "urls.tsv")
+    assert body["name"] == "transferJobs/cropland-2015-v4-seed"
+    assert "2015" in body["description"] and "2024" not in body["description"]
+    spec = body["transferSpec"]
+    assert spec["httpDataSource"]["listUrl"] == "gs://nature-watch-scratch-west1/scratch/seed/cropland-2015-v4/urls.tsv"
+    assert spec["gcsDataSink"] == {"bucketName": "nature-watch-scratch-west1", "path": "seeds/cropland/glad/2015/v1/"}
+    assert all("gs://nature-watch-scratch-west1" in grant for grant in cropland.transfer_agent_grants(recipe))
+    assert "/annual-croplands/2015/20S_020E.tif" in cropland.url_list_tsv(recipe)
+
+
+def test_the_manifest_lists_every_tile_and_stops_on_a_missing_one():
+    recipe = year_recipe(2015)
+    folder = "seeds/cropland/glad/2015/v1/glad.umd.edu/datasets/annual-croplands/2015/"
+    objects = [
+        {"name": folder + tile, "size": "10", "md5_hash": "m==", "crc32c_hash": "c=="} for tile in recipe["seed"]["tiles"]
+    ]
+    manifest = cropland.seed_manifest(recipe, objects)
+    assert len(manifest["files"]) == 223 and manifest["bytes"] == 2230
+    assert manifest["files"][0] == {
+        "tile": "70N_160W.tif",
+        "url": "https://glad.umd.edu/datasets/annual-croplands/2015/70N_160W.tif",
+        "bytes": 10, "md5": "m==", "crc32c": "c==",
+    }
+    for broken in (objects[1:], [{**objects[0], "md5_hash": None}, *objects[1:]]):
+        with pytest.raises(SystemExit, match="No manifest"):
+            cropland.seed_manifest(recipe, broken)
 
 
 def test_the_transfer_refuses_the_version_1_recipe():
@@ -209,7 +244,7 @@ def test_the_transfer_refuses_the_version_1_recipe():
 
 
 def test_the_check_job_is_a_spot_machine_next_to_the_bucket():
-    job = cropland.batch_job(cropland.SCRATCH)
+    job = cropland.batch_job(cropland.scratch_prefix(GLOBAL))
     policy = job["allocationPolicy"]["instances"][0]["policy"]
     assert policy["machineType"] == "e2-standard-2"
     assert policy["provisioningModel"] == "SPOT"

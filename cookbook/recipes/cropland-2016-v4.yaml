@@ -1,0 +1,291 @@
+# Hand-edited catalog for GLAD annual cropland 2016, sprout version 2 and tiles version 4 (Crop Years task 02).
+# The same grid, sprout layout, corrections and tile settings as cropland-2024-v4. A test checks that only the
+# year and the seed path differ. Facts and tiles read sprout.path. That object is the published raster.
+# There is no country clip. A 10° tile the publisher does not offer is absent.
+id: cropland-2016-v4
+title: GLAD annual cropland 2016
+source:
+  name: GLAD annual cropland
+  url: https://glad.umd.edu/dataset/annual-croplands
+  download: https://glad.umd.edu/datasets/annual-croplands/2016/
+  citation: "Khan et al. 2026, https://doi.org/10.1016/j.rse.2026.115438"
+year: 2016
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  dtype: uint8
+seed:
+  id: seed-cropland-glad-2016-v1
+  # A temporary bucket. The seed is deleted once the sprout is checked. The name, size and checksum of
+  # each file stay in seed-manifest.json beside the sprout.
+  path: gs://nature-watch-scratch-west1/seeds/cropland/glad/2016/v1/
+  # Every 10° file on the publisher's 2016 index, read 16 December 2026.
+  # 223 tiles, the same names as 2024. North to south, then west to east. Names are GLAD's.
+  # The file sets no nodata value. 0 is everything that is not cropland.
+  tiles:
+    - 70N_160W.tif
+    - 70N_150W.tif
+    - 70N_030W.tif
+    - 70N_020W.tif
+    - 70N_010W.tif
+    - 70N_000E.tif
+    - 70N_010E.tif
+    - 70N_020E.tif
+    - 70N_030E.tif
+    - 70N_040E.tif
+    - 70N_050E.tif
+    - 70N_060E.tif
+    - 70N_080E.tif
+    - 70N_090E.tif
+    - 70N_110E.tif
+    - 70N_120E.tif
+    - 70N_130E.tif
+    - 60N_130W.tif
+    - 60N_120W.tif
+    - 60N_110W.tif
+    - 60N_100W.tif
+    - 60N_090W.tif
+    - 60N_080W.tif
+    - 60N_070W.tif
+    - 60N_020W.tif
+    - 60N_010W.tif
+    - 60N_000E.tif
+    - 60N_010E.tif
+    - 60N_020E.tif
+    - 60N_030E.tif
+    - 60N_040E.tif
+    - 60N_050E.tif
+    - 60N_060E.tif
+    - 60N_070E.tif
+    - 60N_080E.tif
+    - 60N_090E.tif
+    - 60N_100E.tif
+    - 60N_110E.tif
+    - 60N_120E.tif
+    - 60N_130E.tif
+    - 60N_140E.tif
+    - 60N_150E.tif
+    - 60N_160E.tif
+    - 50N_130W.tif
+    - 50N_120W.tif
+    - 50N_110W.tif
+    - 50N_100W.tif
+    - 50N_090W.tif
+    - 50N_080W.tif
+    - 50N_070W.tif
+    - 50N_060W.tif
+    - 50N_010W.tif
+    - 50N_000E.tif
+    - 50N_010E.tif
+    - 50N_020E.tif
+    - 50N_030E.tif
+    - 50N_040E.tif
+    - 50N_050E.tif
+    - 50N_060E.tif
+    - 50N_070E.tif
+    - 50N_080E.tif
+    - 50N_090E.tif
+    - 50N_100E.tif
+    - 50N_110E.tif
+    - 50N_120E.tif
+    - 50N_130E.tif
+    - 50N_140E.tif
+    - 40N_130W.tif
+    - 40N_120W.tif
+    - 40N_110W.tif
+    - 40N_100W.tif
+    - 40N_090W.tif
+    - 40N_080W.tif
+    - 40N_020W.tif
+    - 40N_010W.tif
+    - 40N_000E.tif
+    - 40N_010E.tif
+    - 40N_020E.tif
+    - 40N_030E.tif
+    - 40N_040E.tif
+    - 40N_050E.tif
+    - 40N_060E.tif
+    - 40N_070E.tif
+    - 40N_080E.tif
+    - 40N_090E.tif
+    - 40N_100E.tif
+    - 40N_110E.tif
+    - 40N_120E.tif
+    - 40N_130E.tif
+    - 40N_140E.tif
+    - 30N_170W.tif
+    - 30N_160W.tif
+    - 30N_120W.tif
+    - 30N_110W.tif
+    - 30N_100W.tif
+    - 30N_090W.tif
+    - 30N_080W.tif
+    - 30N_020W.tif
+    - 30N_010W.tif
+    - 30N_000E.tif
+    - 30N_010E.tif
+    - 30N_020E.tif
+    - 30N_030E.tif
+    - 30N_040E.tif
+    - 30N_050E.tif
+    - 30N_060E.tif
+    - 30N_070E.tif
+    - 30N_080E.tif
+    - 30N_090E.tif
+    - 30N_100E.tif
+    - 30N_110E.tif
+    - 30N_120E.tif
+    - 30N_130E.tif
+    - 20N_160W.tif
+    - 20N_110W.tif
+    - 20N_100W.tif
+    - 20N_090W.tif
+    - 20N_080W.tif
+    - 20N_070W.tif
+    - 20N_060W.tif
+    - 20N_020W.tif
+    - 20N_010W.tif
+    - 20N_000E.tif
+    - 20N_010E.tif
+    - 20N_020E.tif
+    - 20N_030E.tif
+    - 20N_040E.tif
+    - 20N_050E.tif
+    - 20N_070E.tif
+    - 20N_080E.tif
+    - 20N_090E.tif
+    - 20N_100E.tif
+    - 20N_110E.tif
+    - 20N_120E.tif
+    - 10N_090W.tif
+    - 10N_080W.tif
+    - 10N_070W.tif
+    - 10N_060W.tif
+    - 10N_050W.tif
+    - 10N_020W.tif
+    - 10N_010W.tif
+    - 10N_000E.tif
+    - 10N_010E.tif
+    - 10N_020E.tif
+    - 10N_030E.tif
+    - 10N_040E.tif
+    - 10N_050E.tif
+    - 10N_070E.tif
+    - 10N_080E.tif
+    - 10N_090E.tif
+    - 10N_100E.tif
+    - 10N_110E.tif
+    - 10N_120E.tif
+    - 10N_130E.tif
+    - 00N_090W.tif
+    - 00N_080W.tif
+    - 00N_070W.tif
+    - 00N_060W.tif
+    - 00N_050W.tif
+    - 00N_040W.tif
+    - 00N_000E.tif
+    - 00N_010E.tif
+    - 00N_020E.tif
+    - 00N_030E.tif
+    - 00N_040E.tif
+    - 00N_090E.tif
+    - 00N_100E.tif
+    - 00N_110E.tif
+    - 00N_120E.tif
+    - 00N_130E.tif
+    - 00N_140E.tif
+    - 00N_150E.tif
+    - 00N_160E.tif
+    - 10S_080W.tif
+    - 10S_070W.tif
+    - 10S_060W.tif
+    - 10S_050W.tif
+    - 10S_040W.tif
+    - 10S_010E.tif
+    - 10S_020E.tif
+    - 10S_030E.tif
+    - 10S_040E.tif
+    - 10S_050E.tif
+    - 10S_110E.tif
+    - 10S_120E.tif
+    - 10S_130E.tif
+    - 10S_140E.tif
+    - 10S_150E.tif
+    - 10S_160E.tif
+    - 10S_170E.tif
+    - 20S_080W.tif
+    - 20S_070W.tif
+    - 20S_060W.tif
+    - 20S_050W.tif
+    - 20S_010E.tif
+    - 20S_020E.tif
+    - 20S_030E.tif
+    - 20S_040E.tif
+    - 20S_110E.tif
+    - 20S_120E.tif
+    - 20S_130E.tif
+    - 20S_140E.tif
+    - 20S_150E.tif
+    - 20S_160E.tif
+    - 30S_080W.tif
+    - 30S_070W.tif
+    - 30S_060W.tif
+    - 30S_010E.tif
+    - 30S_020E.tif
+    - 30S_030E.tif
+    - 30S_110E.tif
+    - 30S_120E.tif
+    - 30S_130E.tif
+    - 30S_140E.tif
+    - 30S_150E.tif
+    - 30S_170E.tif
+    - 40S_080W.tif
+    - 40S_070W.tif
+    - 40S_140E.tif
+    - 40S_160E.tif
+    - 40S_170E.tif
+    - 50S_080W.tif
+    - 50S_070W.tif
+  values:
+    cropland: 100
+    other: 0
+    nodata: null
+sprout:
+  id: cropland-2016-v2
+  # One COG per seed tile under tiles_path, full-resolution classes, no overviews.
+  # path is the VRT over them. Facts and Tiles read path. Resampling is Tiles' job.
+  layout: per-tile
+  path: gs://nature-watch-bucket/sprouts/cropland/2016/v2/cropland-2016.vrt
+  tiles_path: gs://nature-watch-bucket/sprouts/cropland/2016/v2/tiles/
+  values:
+    cropland: 1
+    not_cropland: 0
+    nodata: 255
+  outside_extent: nodata
+  # Source 100 is cropland and source 0 is other land. There is no clip value.
+  from_seed:
+    0: 0
+    100: 1
+corrections:
+  # Approved `cropland` corrections from the app database on 16 December 2026: 103 areas, all `remove`.
+  # The tile build clears cropland inside them. The sprout is not changed. Written by tiles/corrections.py.
+  path: gs://nature-watch-bucket/corrections/cropland/2026-12-16/corrections.geojson
+  sha256: 5c4da35942dead6d81c1bf362ccfd5053912a026c1785d6050ef3b73a23e0673
+tiles:
+  path: gs://nature-watch-tiles/cropland/2016/v4/cropland.pmtiles
+  # Each shard's record and unquantised zoom 5 tile, kept for corrections updates.
+  state_path: gs://nature-watch-bucket/tiles/cropland/2016/v4/
+  min_zoom: 0
+  # 512 px tiles: archive zoom 11 holds zoom 12 pixels, so the top zoom is 11.
+  max_zoom: 11
+  tile_size: 512
+  scheme: pmtiles
+  encoding: cropland-share-palette
+  # Chosen by the user on 8 November 2026 (option B2, task 09 stage 1, tiles/README.md "Version 3").
+  # The tile carries how much of each cell is cropland. Palette PNG, 4 bits, index 0 is nodata.
+  # Index k + 1 is shade k, red = 255 * (k / share_steps)^2 for the sqrt curve. From solid_zoom up the tile has two shades.
+  resampling: share
+  share_steps: 7
+  share_curve: sqrt
+  solid_zoom: 11
