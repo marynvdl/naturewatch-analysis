@@ -322,3 +322,49 @@ Read through the published VRT on 19 November 2026 with `python sprout/buildings
 - The cells with no source in Korgalzhyn and Lairg are exactly the cells where task 01 found no TEMPO tile.
 - Ti Tree is 0.0007 km² lower. All of it is in 16 cells of column 108, beside the zoom 11 TEMPO tile seam at column 109: the sprout averages both tiles there and task 01 took one (see the Kansas seam above). The 75 cells that round to 0 hold under 0.0001 km².
 - Lairg is 0.0004 km² higher. Task 01 saw no seed outside its box, and the sprout does, so it keeps 77 more cells (0.0005 km²).
+
+## buildings 2023 v2
+
+`sprout/buildings_v2.py` writes sprout `buildings-2023-v2` from sprout v1 with Google's speckle rule applied once, so the stats, the tiles and pressure read one cleaned layer ([`cookbook/recipes/buildings-2023-v2.yaml`](../cookbook/recipes/buildings-2023-v2.yaml); the rule and why are in [`buildings/README.md`](../buildings/README.md), "Google speckle, resumed"). Stats Ledger parcel, task 01.
+
+```bash
+python sprout/buildings_v2.py window kongoussi-window bria-window kocho-window edge-window   # laptop check, part 1
+python buildings/batch.py v2check                                                           # laptop check, part 2
+python sprout/buildings_v2.py plan                                  # 488 blocks (363 with a v1 COG) in 48 tasks
+python sprout/buildings_v2.py submit --pilot W010N10,E020N00,E000N20 [--approved]
+python sprout/buildings_v2.py records [--pilot]
+python sprout/buildings_v2.py submit [--approved]                   # every block
+python sprout/buildings_v2.py collect                               # the VRT and STAC files, after every block has a record
+python sprout/buildings_v2.py check [--pilot]                       # the comparison boxes
+python -m pytest sprout; python -m pytest buildings; python -m pytest cookbook
+```
+
+**Per block.** One v2 block for each v1 block, with v1's name, grid, bands and COG options. The block is read from the v1 VRT in strips of 1,024 rows, each with 72 more cells on every side, so a seed in the next block or strip counts, and `speckle_rule` (`buildings/speckle.py`, which the tiles import too) is applied: on Google cells only, a cell below 0.012 is 0, and a cell is 0 unless a Google cell within 72 cells, in a square, reaches 0.15 in v1. A cell set to 0 keeps source 1. TEMPO cells and the source band are as in v1. A block without a v1 COG writes only its record. The record adds Google's built cells and share sum before and after, and the cells the floor and the seed each set to 0.
+
+### Laptop check, 18 December 2026
+
+**Against the tiles' cleaned cuts.** The four task 04 windows of `buildings/boxes.yaml` were cleaned from the v1 VRT with `clean_rows`, over the whole extent of each window cut. Each cut equals the VRT, cell for cell. The cleaned cut that the tiles' window flow wrote (`cleaned_path`) applies the rule to the cut alone, so its seeds stop at the cut's edge; inside 72 cells of that edge, every cell sees every seed in both.
+
+| Window | Cells inside the edge | Differ from the cut cleaned by the tiles | Differ in the outer 72 cells | Google built cells, v1 → v2 | Floor / seed set to 0 | Google share sum, v1 → v2 | Read |
+| --- | ---: | ---: | ---: | --- | --- | --- | ---: |
+| Kongoussi | 23,620,038 | 0 | 75 | 615,987 → 436,483 | 178,254 / 1,250 | 50,325 → 49,372 (98.1%) | 1,975,399 B |
+| Bria | 20,667,362 | 0 | 47 | 46,493 → 20,788 | 23,246 / 2,459 | 2,177 → 1,993 (91.5%) | 199,497 B |
+| Kocho | 20,683,546 | 0 | 0 | 20,674 → 328 | 18,497 / 1,849 | 150 → 29 (19.3%) | 129,515 B |
+| Edge | 24,605,438 | 0 | 2 | 20,393 → 11,637 | 7,979 / 777 | 2,162 → 2,102 (97.2%) | 202,162 B |
+
+The outer cells that differ see a seed beyond the cut, which the tiles' per-tile read also sees. No TEMPO cell and no source value changed. The Edge window has 12,474,628 TEMPO cells.
+
+**Against the published tiles.** `buildings/batch.py v2check` renders every zoom 12 tile under each window's zoom 11 tiles from the v2 cut with the rule off, encodes it with the archive's settings, and reads the same tile from `gs://nature-watch-tiles/buildings/2023/v1/buildings.pmtiles` with range requests. All 756 tiles are the same bytes, the 317 the archive stores and the 439 it drops as empty: Kongoussi 196 (195 stored), Bria 168 (78), Kocho 168 (7), Edge 224 (37). The reads were 1,420,721 bytes in 329 range requests, all four windows together. So tiles built from v2 with the rule off would be the archive.
+
+A 1,500 × 1,200 cell block at Kongoussi, built on the laptop with `build_block` through the VRT, equals the window's v2 cut.
+
+### Pilot
+
+Three blocks, approved with the task file for under $0.05: `W010N10` (Kongoussi, 37,441,110 bytes in v1), `E020N00` (Bria and Kocho, 18,338,733) and `E000N20` (Google's edge beside TEMPO, 5,654,694). Submitted 18 December 2026 at 14:50 UTC. One spot `n2-standard-2`, 30 GB `pd-standard`.
+
+- job: `sprout-buildings-2023-v2-pilot-202612181450`, `europe-west1`
+- output: `gs://nature-watch-bucket/scratch/sprout/buildings-2023-v2/pilot/`, `<block>.tif` and `<block>.json`
+- status: `gcloud batch jobs describe sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
+- cancel: `gcloud batch jobs delete sprout-buildings-2023-v2-pilot-202612181450 --location=europe-west1 --project=nature-watch-387210`
+- records: `python sprout/buildings_v2.py records --pilot`
+- result: running when written.

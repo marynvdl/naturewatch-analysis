@@ -432,9 +432,9 @@ def make_plan(recipe: dict, pilot: list[str] | None) -> dict:
     return {"pilot": False, "groups": groups(names, weights, TASKS), "google": google, "mosaics": mosaics}
 
 
-def bootstrap(prefix: str) -> str:
+def bootstrap(prefix: str, code_files: tuple[str, ...] = CODE_FILES) -> str:
     bucket_path = prefix.removeprefix("gs://").rstrip("/")
-    names = [*CODE_FILES, "recipe.json", "plan.json"]
+    names = [*code_files, "recipe.json", "plan.json"]
     downloads = "\n".join(f'download("{n}", folder / "{n}")' for n in names)
     return f"""python3 - << 'PY'
 import json
@@ -459,27 +459,28 @@ python3 -c "import numpy" 2>/dev/null || (apt-get update -qq && apt-get install 
 """
 
 
-def batch_job(prefix: str, tasks: int) -> dict:
-    command = "python3 /tmp/in/sprout/buildings.py run --recipe /tmp/in/recipe.json --plan /tmp/in/plan.json --work /tmp/work"
+def batch_job(prefix: str, tasks: int, script: str = "sprout/buildings.py", code_files: tuple[str, ...] = CODE_FILES,
+              parallel: int = PARALLEL, shape: dict = SHAPE) -> dict:
+    command = f"python3 /tmp/in/{script} run --recipe /tmp/in/recipe.json --plan /tmp/in/plan.json --work /tmp/work"
     spec = {
-        "maxRunDuration": f"{SHAPE['max_run_seconds']}s",
-        "maxRetryCount": SHAPE["max_retries"],
+        "maxRunDuration": f"{shape['max_run_seconds']}s",
+        "maxRetryCount": shape["max_retries"],
         "lifecyclePolicies": [{"action": "RETRY_TASK", "actionCondition": {"exitCodes": [50001]}}],
-        "computeResource": {"cpuMilli": SHAPE["cpu_milli"], "memoryMib": SHAPE["memory_mib"]},
+        "computeResource": {"cpuMilli": shape["cpu_milli"], "memoryMib": shape["memory_mib"]},
         "environment": {"variables": {"CPL_MACHINE_IS_GCE": "YES", gcs.BATCH_ENV: "1", "GDAL_CACHEMAX": "256"}},
         "runnables": [
-            {"container": {"imageUri": gcs.IMAGE, "entrypoint": "sh", "commands": ["-c", bootstrap(prefix) + command + "\n"]}}
+            {"container": {"imageUri": gcs.IMAGE, "entrypoint": "sh", "commands": ["-c", bootstrap(prefix, code_files) + command + "\n"]}}
         ],
     }
     return {
-        "taskGroups": [{"taskCount": str(tasks), "parallelism": str(min(tasks, PARALLEL)), "taskSpec": spec}],
+        "taskGroups": [{"taskCount": str(tasks), "parallelism": str(min(tasks, parallel)), "taskSpec": spec}],
         "allocationPolicy": {
             "instances": [
                 {
                     "policy": {
-                        "machineType": SHAPE["machine"],
+                        "machineType": shape["machine"],
                         "provisioningModel": "SPOT",
-                        "bootDisk": {"sizeGb": SHAPE["disk_gb"], "type": SHAPE["disk_type"]},
+                        "bootDisk": {"sizeGb": shape["disk_gb"], "type": shape["disk_type"]},
                     }
                 }
             ],
@@ -692,11 +693,11 @@ def stac_documents(recipe: dict, records: list[dict]) -> tuple[dict, dict]:
     return collection, item
 
 
-def command_collect(recipe: dict) -> None:
-    work = WORK / "collect"
-    plan = make_plan(recipe, None)
+def command_collect(recipe: dict, names: list[str] | None = None, work: Path = WORK / "collect") -> None:
+    if names is None:
+        plan = make_plan(recipe, None)
+        names = [b for g in plan["groups"] for b in g]
     records = fetch_records(gcs.gs_join(recipe["sprout"]["path"], "blocks/"), work / "records")
-    names = [b for g in plan["groups"] for b in g]
     missing = [b for b in names if b not in records]
     if missing:
         raise SystemExit(f"{len(missing)} blocks have no record, for example {missing[0]}")
