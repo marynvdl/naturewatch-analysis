@@ -138,6 +138,8 @@ def row_areas(row0: int, rows: int) -> np.ndarray:
 BandFn = Callable[[dict], np.ndarray]
 # fix(values, inside an add, inside a remove) -> values: how a column's corrections change its first input.
 FixFn = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
+# Band index of every pixel, len(bands) where no band counts it. Only for bands that are 0/1 and never overlap.
+ClassFn = Callable[[dict], np.ndarray]
 # A mines pixel an `add` correction marks. No source uses this bit (recipe `sprout.bands.sources`).
 MINE_ADDED = 128
 
@@ -153,6 +155,7 @@ class Column:
     corrections: str | None = None  # the recipe whose `corrections` block names the snapshot
     fix: FixFn | None = None
     actions: tuple = ("remove",)  # the correction actions the column can apply
+    classes: ClassFn | None = None  # the same counts as `bands`, sorted in one pass (`tally`)
 
 
 def load(name: str) -> dict:
@@ -208,8 +211,12 @@ def kind_column(name: str) -> Column:
     """One band per kind of the sprout's first band. Value 0 is none."""
     recipe = load(name)
     first, kinds = next(iter(recipe["sprout"]["bands"].items()))
-    bands = tuple((f"{first}_{label}", equal(int(value))) for value, label in kinds.items() if int(value) != 0)
-    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, bands)
+    named = [(int(value), label) for value, label in kinds.items() if int(value) != 0]
+    values = [value for value, _ in named]
+    bands = tuple((f"{first}_{label}", equal(value)) for value, label in named)
+    lut = np.full(256, len(values), dtype=np.int64)
+    lut[values] = np.arange(len(values))
+    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, bands, classes=lambda x: lut[x["v"]])
 
 
 def mark_any(v, add, remove):
@@ -250,7 +257,14 @@ def hansen_column() -> Column:
         return lambda x: (x["loss"] == code) & (x["cover"] >= threshold)
 
     bands = tuple((f"loss_{year}", lost(year - 2000)) for year in range(first, last + 1))
-    return Column(recipe["id"], {"loss": ("hansen", "lossyear"), "cover": ("hansen", "treecover2000")}, bands)
+    lut = np.full(256, len(bands), dtype=np.int64)
+    lut[first - 2000:last - 2000 + 1] = np.arange(len(bands))
+
+    def classes(x):
+        return np.where(x["cover"] >= threshold, lut[x["loss"]], len(bands))
+
+    return Column(recipe["id"], {"loss": ("hansen", "lossyear"), "cover": ("hansen", "treecover2000")}, bands,
+                  classes=classes)
 
 
 KIND_RECIPES = (
@@ -392,12 +406,26 @@ def tally(reader: Reader, k: int) -> tuple[np.ndarray, int, int]:
         take = min(step, ncr - cr)
         values = reader.read(row0 + cr * k, col0, take * k, cols)
         areas = row_areas(row0 + cr * k, take * k)
+        if reader.column.classes is not None:
+            out[:, cr:cr + take, :] = sorted_cells(reader.column.classes(values), len(bands), areas, take, k, ncc)
+            continue
         for i, (_name, fn) in enumerate(bands):
             weight = np.asarray(fn(values), dtype=np.float64)
             # Area is constant along a row: sum each row within each cell, then weight the rows.
             per_row = weight.reshape(take * k, ncc, k).sum(axis=2) * areas[:, None]
             out[i, cr:cr + take, :] = per_row.reshape(take, k, ncc).sum(axis=1)
     return out, row0 // k, col0 // k
+
+
+def sorted_cells(classes: np.ndarray, nb: int, areas: np.ndarray, take: int, k: int, ncc: int) -> np.ndarray:
+    """Cell sums of one strip from each pixel's band index: one pass over the pixels a band counts."""
+    flat = classes.ravel()
+    hit = np.flatnonzero(flat != nb)
+    rows, cols = np.divmod(hit, classes.shape[1])
+    cell = (rows // k) * ncc + cols // k
+    weight = areas[rows]
+    sums = np.bincount(flat[hit] * (take * ncc) + cell, weights=weight, minlength=nb * take * ncc)
+    return sums.reshape(nb, take, ncc)
 
 
 def write_tally(values: np.ndarray, cell_row0: int, cell_col0: int, k: int, names, dest: Path, dtype: str) -> int:

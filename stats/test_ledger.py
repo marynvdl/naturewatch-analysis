@@ -213,3 +213,19 @@ def test_hansen_counts_loss_only_at_the_cover_threshold():
     fn = dict(hansen.bands)["loss_2003"]
     x = {"loss": np.array([3, 3, 3, 4]), "cover": np.array([9, 10, 80, 80])}
     assert fn(x).tolist() == [False, True, True, False]
+
+
+@pytest.mark.parametrize("name", ["roads-2026-10-v1", "oil-gas-sites-2026-10-v1", "hansen-gfc-2025-v1"])
+def test_the_one_pass_tally_equals_the_band_by_band_tally(tmp_path, name):
+    column = ledger.hansen_column() if name.startswith("hansen") else ledger.kind_column(name)
+    rng = np.random.default_rng(7)
+    files = {}
+    for source in column.sources:
+        high = 101 if source == "cover" else 30
+        values = rng.integers(0, high, size=(400, 400)).astype(np.uint8)
+        values[rng.random(values.shape) < 0.6] = 0
+        files[source] = write_tif(tmp_path / f"{source}.tif", 31.0, -24.8, values)
+    sorted_, *_ = ledger.tally(ledger.Reader(column, files), 40)
+    banded, *_ = ledger.tally(ledger.Reader(dataclasses.replace(column, classes=None), files), 40)
+    assert banded.sum() > 0
+    np.testing.assert_allclose(sorted_, banded, rtol=0, atol=1e-12)
