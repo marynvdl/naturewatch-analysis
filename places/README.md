@@ -140,6 +140,28 @@ The image of 31 October is reused, so no image is built or pushed. `--replace` k
 
 Status: `gcloud batch jobs describe places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`.
 
+**Result: SUCCEEDED**, ended 14:11 UTC, no retry. Proof passed at every zoom 0 to 12, with every feature's role copied. `Cache-Control: no-cache`, and the range request answered 206, in the job and again from the laptop.
+
+| Measure | Places |
+| --- | --- |
+| Places | 39,450 (915 with a cropland percent): 37,320 management units and 2,130 additional designations |
+| Bytes stored | 512,228,557 (489 MiB), 20,517,549 more than on 12 November |
+| Batch run duration | 1,177 s |
+| Script wall time | 1,170 s |
+| Peak memory | 4,667,256,832 bytes (4.3 GiB) |
+| Present at zoom 0 and 1, 2, 3, 4 and 5 | 2,867; 6,452; 12,170; 22,334 |
+| Present from zoom 6 | all 39,450 |
+
+Largest tile in bytes (compressed, as stored):
+
+| Zoom | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Places | 173,104 | 82,424 | 154,744 | 189,095 | 334,302 | 253,120 | 402,032 | 348,552 | 278,223 | 131,800 | 164,033 | 93,069 | 58,134 |
+
+Every tile is under 500 KB, within 1 KB of the 12 November build at each zoom.
+
+**Cost.** About 20 minutes on spot `e2-standard-8`, roughly $0.03 at my estimate of $0.10 an hour, plus cents of disk and logging. This is an estimate, not a bill. Storage is about 1 GB across the archive and its rollback copy, about $0.02 a month.
+
 ## Ecoregions, Ecoregions task 03
 
 Cropped laptop proof, 21 November 2026, against the local Supabase stack holding the 846 ecoregions from app Ecoregions task 01: `prove --recipe cookbook/recipes/places-ecoregions.yaml --bbox=29.5,-20.5,31.5,-19.5`. 5 ecoregions, 743,340 vertices. Proof passed at every zoom 0 to 12, with all 5 present from zoom 0. Archive 6,035,246 bytes, wall time 10.6 s, peak memory 689,487,872 bytes.
