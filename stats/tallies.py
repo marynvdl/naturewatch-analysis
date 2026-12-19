@@ -68,7 +68,8 @@ RECIPE_NAMES = (
     "buildings-2023-v2", *ledger.KIND_RECIPES, *ledger.ANY_RECIPES, "hansen-gfc-2025-v1",
 )
 CODE_FILES = (
-    "stats/tallies.py", "stats/ledger.py", "stats/cropland.py", "stats/requirements.txt", "tiles/corrections.py",
+    "stats/tallies.py", "stats/ledger.py", "stats/cropland.py", "stats/requirements.txt", "cookbook/requirements.txt",
+    "tiles/corrections.py",
     "sprout/buildings.py", "sprout/cropland.py", *(f"cookbook/recipes/{name}.yaml" for name in RECIPE_NAMES),
 )
 # The 2026 mine, added on 19 December 2026: every cell wholly inside it is all mine.
@@ -354,7 +355,7 @@ def job_config(prefix: str, tasks: int) -> dict:
     config = batch.batch_job(prefix, tasks, "stats/tallies.py", CODE_FILES, PARALLEL, SHAPE)
     install = (
         "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip\n"
-        "python3 -m pip install -q --break-system-packages -r /tmp/in/stats/requirements.txt\n"
+        "python3 -m pip install -q --break-system-packages -r /tmp/in/stats/requirements.txt -r /tmp/in/cookbook/requirements.txt\n"
     )
     command = "python3 /tmp/in/stats/tallies.py run --plan /tmp/in/plan.json --work /tmp/work\n"
     container = config["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]

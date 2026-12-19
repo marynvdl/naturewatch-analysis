@@ -218,7 +218,7 @@ def test_the_manifest_follows_the_recipes():
 def test_the_job_installs_the_stats_requirements_and_runs_this_script():
     config = tallies.job_config("gs://nature-watch-bucket/scratch/tallies/jobs/x/", 3)
     script = config["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["commands"][1]
-    assert "pip install" in script and "stats/requirements.txt" in script
+    assert "pip install" in script and "stats/requirements.txt" in script and "cookbook/requirements.txt" in script
     assert "python3 /tmp/in/stats/tallies.py run --plan /tmp/in/plan.json" in script
     assert config["taskGroups"][0]["parallelism"] == "3"
     assert config["allocationPolicy"]["instances"][0]["policy"]["provisioningModel"] == "SPOT"
