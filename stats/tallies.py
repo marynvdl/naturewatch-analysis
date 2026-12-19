@@ -9,7 +9,7 @@ recipes name. A block whose bands are all 0 writes only its record, and the colu
 
   python stats/tallies.py plan                       blocks for each column, from the sprout VRTs and the Hansen tiles
   python stats/tallies.py submit --pilot E030S30,... [--approved]
-  python stats/tallies.py submit [--approved]        every block
+  python stats/tallies.py submit [--approved]        every block; --groups 7,15 reruns those task groups
   python stats/tallies.py records [--pilot]          totals from the records written so far
   python stats/tallies.py pilotcheck                 the pilot blocks against the laptop windows of task 03
   python stats/tallies.py collect                    each column's VRT and tally.json, once every block has a record
@@ -297,11 +297,24 @@ def run_task(plan: dict, work: Path) -> None:
             if values.any():
                 local = work / f"{cid}-{block}.tif"
                 size = ledger.write_tally(values, *_cell_origin(block), K, [n for n, _ in column.bands], local, DTYPE)
-                batch.upload(local, data)
+                upload(local, data)
                 local.unlink()
             record = block_record(column, block, values, size, time.perf_counter() - started)
             gcs.vsi_write_text(gcs.gs_to_vsi(record_path), json.dumps(record, indent=1) + "\n")
             print(json.dumps(record), flush=True)
+
+
+def upload(local: Path, dest: str, tries: int = 4) -> None:
+    """batch.upload, retried: on 19 December two tasks failed once on `MkdirRecursive` in the bucket."""
+    for attempt in range(1, tries + 1):
+        try:
+            batch.upload(local, dest)
+            return
+        except RuntimeError as error:
+            if attempt == tries:
+                raise
+            print(f"upload {dest} failed ({error}); retry {attempt}", flush=True)
+            time.sleep(5 * attempt)
 
 
 def _cell_origin(block: str) -> tuple[int, int]:
@@ -370,10 +383,15 @@ def command_plan() -> None:
     print(json.dumps({"blocks": sum(sizes), "tasks": len(sizes), "column_blocks": sum(per_column.values()), "per_column": per_column}, indent=1))
 
 
-def command_submit(pilot: list[str] | None, approved: bool) -> None:
+def command_submit(pilot: list[str] | None, approved: bool, only: list[int] | None = None) -> None:
     plan = make_plan(pilot)
+    if only:
+        # A rerun of chosen task groups of the full plan. The columns stay whole, for collect.
+        if pilot:
+            raise SystemExit("--groups is for the full plan")
+        plan["groups"] = [plan["groups"][i] for i in only]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
-    name = f"tallies-{CELL_DEG}-{VERSION}{'-pilot' if pilot else ''}-{stamp}".replace(".", "")
+    name = f"tallies-{CELL_DEG}-{VERSION}{'-pilot' if pilot else ''}{'-rerun' if only else ''}-{stamp}".replace(".", "")
     prefix = f"{SCRATCH}jobs/{name}/"
     config = job_config(prefix, len(plan["groups"]))
     WORK.mkdir(parents=True, exist_ok=True)
@@ -573,6 +591,7 @@ def main() -> None:
     parser.add_argument("command", choices=("plan", "submit", "run", "records", "pilotcheck", "collect", "check"))
     parser.add_argument("--pilot", nargs="?", const=",".join(PILOT), help="pilot blocks, comma separated")
     parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--groups", help="submit: only these task groups of the full plan, comma separated")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     # run is called with --recipe by the shared bootstrap's job layout; it is not needed here.
@@ -582,7 +601,7 @@ def main() -> None:
     if args.command == "plan":
         command_plan()
     elif args.command == "submit":
-        command_submit(pilot, args.approved)
+        command_submit(pilot, args.approved, [int(i) for i in args.groups.split(",")] if args.groups else None)
     elif args.command == "run":
         run_task(json.loads(args.plan.read_text()), args.work)
     elif args.command == "records":
