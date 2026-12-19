@@ -233,4 +233,6 @@ The first check of the third pilot stopped on a short HTTP read of a Hansen COG 
 
 ### Full run
 
-`tallies-001-v1-202612191413`, code 8edcc6a: 40 tasks, 398 blocks, 5,359 column blocks, submitted 19 December 2026 at 14:15 UTC. Running.
+`tallies-001-v1-202612191413`, code 8edcc6a: 40 tasks, 398 blocks, 5,359 column blocks, submitted 19 December 2026 at 14:15 UTC, ran 9,640 s. 38 tasks succeeded. Tasks 7 and 15 failed on their first upload (`gdal.MkdirRecursive` in the bucket: unknown error), so 245 column blocks of 16 blocks had no record. Uploads now retry.
+
+`tallies-001-v1-rerun-202612191917`, code 9f28640: task groups 7 and 15 (`submit --groups 7,15`). Running.
