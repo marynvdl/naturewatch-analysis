@@ -53,6 +53,7 @@ def write_geojson(path, rows):
                         else {}
                     ),
                     **({"place_type_id": row["place_type_id"]} if row.get("place_type_id") else {}),
+                    **({"area_role": row["area_role"]} if row.get("area_role") else {}),
                 },
                 "geometry": {
                     "type": "MultiPolygon",
@@ -79,18 +80,21 @@ def sample_places():
             "id": "11111111-1111-1111-1111-111111111111",
             "area_km2": 19000,
             "cropland_percent": 0.06,
+            "area_role": "management_unit",
             "bounds": (31.0, -25.0, 32.0, -24.0),
         },
         {
             "id": "22222222-2222-2222-2222-222222222222",
             "area_km2": 150,
             "cropland_percent": 12.5,
+            "area_role": "management_unit",
             "bounds": (29.0, -26.0, 29.4, -25.6),
         },
         {
             "id": "33333333-3333-3333-3333-333333333333",
             "area_km2": 12,
             "cropland_percent": None,
+            "area_role": "additional_designation",
             "bounds": (28.0, -26.5, 28.04, -26.46),
         },
     ]
@@ -117,7 +121,7 @@ def test_the_recipe_names_the_protected_areas_archive():
     assert contract["min_zoom"] == 0
     assert contract["max_zoom"] == 12
     assert contract["place_types"] == ["conservation_area"]
-    assert contract["properties"] == ("id", "area_km2", "cropland_percent")
+    assert contract["properties"] == ("id", "area_km2", "cropland_percent", "area_role")
     assert contract["name"] == "protected-areas"
     assert contract["crops_stat_id"] == "crops_percent"
     assert contract["crops_period_start"] == "2024-01-01"
@@ -139,6 +143,7 @@ def test_the_query_reads_current_boundaries_and_the_preferred_cropland_stat():
     assert "places.publication_status = 'published'" in sql
     assert "places.place_type_id = any(%(place_types)s)" in sql
     assert "places.place_type_id = any(%(place_types)s)" in places.VALID_SQL
+    assert "places.area_role" in sql
     assert "public.place_stats_preferred" in sql
     assert "crops.boundary_id = boundary.id" in sql
     assert "crops.period_start" in sql
@@ -173,8 +178,21 @@ def test_each_feature_line_carries_its_own_minzoom(tmp_path):
     assert lines[large]["tippecanoe"] == {"minzoom": 0}
     assert lines[medium]["tippecanoe"] == {"minzoom": 3}
     assert lines[small]["tippecanoe"] == {"minzoom": 6}
-    assert lines[small]["properties"] == {"id": small, "area_km2": 12}
+    assert lines[small]["properties"] == {"id": small, "area_km2": 12, "area_role": "additional_designation"}
     assert lines[large]["properties"]["cropland_percent"] == 0.06
+    assert lines[large]["properties"]["area_role"] == "management_unit"
+    command = places.tippecanoe_command(Path("in.ndjson"), Path("out.pmtiles"), RECIPE)
+    assert "area_role:string" in command
+
+
+def test_a_protected_area_without_a_role_stops_the_build(tmp_path):
+    rows = sample_places()
+    rows[0]["area_role"] = None
+    source = tmp_path / "places.geojson"
+    write_geojson(source, rows)
+    place = next(places.places_from_file(source))
+    with pytest.raises(SystemExit, match="area_role"):
+        places.feature_line(place, RECIPE)
 
 
 def test_tippecanoe_keeps_every_feature():
@@ -206,6 +224,31 @@ def test_large_places_appear_before_small_ones(tmp_path):
     copied = places.properties_at_zoom(dest, 8)
     assert copied[large]["cropland_percent"] == 0.06
     assert copied[small]["cropland_percent"] is None
+    assert copied[large]["area_role"] == "management_unit"
+    assert copied[small]["area_role"] == "additional_designation"
+
+
+@pytest.mark.skipif(shutil.which("tippecanoe") is None, reason="needs felt/tippecanoe")
+def test_the_proof_fails_when_a_role_was_not_copied(tmp_path):
+    source = tmp_path / "places.geojson"
+    dest = tmp_path / "out" / "places.pmtiles"
+    write_geojson(source, sample_places())
+    recipe = low_zoom_recipe()
+    stats = places.build_and_prove(places.places_from_file(source), dest, recipe, prove=False)
+    assert stats["places"] == 3
+    large = sample_places()[0]["id"]
+    expected = {
+        row["id"]: {
+            "minzoom": places.minzoom_for_area(row["area_km2"], places.places_contract(recipe)["minzoom_by_area_km2"]),
+            "area_km2": row["area_km2"],
+            "cropland_percent": row["cropland_percent"],
+            "place_type_id": None,
+            "area_role": "additional_designation" if row["id"] == large else row["area_role"],
+        }
+        for row in sample_places()
+    }
+    with pytest.raises(SystemExit, match="area_role was not copied"):
+        places.prove_archive(expected, dest, recipe)
 
 
 @pytest.mark.skipif(shutil.which("tippecanoe") is None, reason="needs felt/tippecanoe")
@@ -407,6 +450,7 @@ def test_the_recognitions_archive_copies_the_type(tmp_path):
     assert copied[large]["place_type_id"] == "world_heritage_site"
     assert copied[small]["place_type_id"] == "natura_2000_site"
     assert copied[large]["cropland_percent"] is None
+    assert copied[large]["area_role"] is None
 
 
 def test_the_ecoregions_recipe_names_its_own_archive_and_type():
