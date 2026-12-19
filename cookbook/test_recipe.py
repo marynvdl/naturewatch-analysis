@@ -49,6 +49,7 @@ def test_the_catalog_lists_the_cropland_and_places_recipes():
         "dams-2026-10-v1.yaml",
         "dams-2026-10-v2.yaml",
         "dams-2026-10-v3.yaml",
+        "hansen-gfc-2025-v1.yaml",
         "mines-2026-10-v1.yaml",
         "oil-gas-sites-2026-10-v1.yaml",
         "pipelines-2026-10-v1.yaml",
@@ -363,3 +364,17 @@ def test_the_ten_crop_year_recipes_differ_only_in_the_year_and_the_seed_path():
         assert recipe["seed"]["id"] == f"seed-cropland-glad-{year}-v1"
         assert recipe["seed"]["path"] == f"gs://nature-watch-scratch-west1/seeds/cropland/glad/{year}/v1/"
         assert recipe["tiles"]["path"] == f"gs://nature-watch-tiles/cropland/{year}/v{CROP}/cropland.pmtiles"
+
+
+def test_the_hansen_recipe_names_the_copied_release_and_the_threshold():
+    recipe = dict(load_recipes())["hansen-gfc-2025-v1.yaml"]
+    assert recipe["source"]["release"] == "GFC-2025-v1.13"
+    assert recipe["source"]["licence"] == "CC BY 4.0"
+    assert recipe["grid"] == {"crs": "EPSG:4326", "pixel_size_deg": 0.00025, "origin": [-180, 90]}
+    seed = recipe["seed"]
+    assert seed["path"] == "gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/"
+    assert seed["route"] == "copy-as-is"
+    assert set(seed["layers"]) == {"lossyear", "treecover2000"}
+    assert seed["layers"]["lossyear"]["tile_count"] == 280
+    assert seed["layers"]["treecover2000"]["tile_count"] == 504
+    assert recipe["loss"]["treecover_threshold_percent"] == 10

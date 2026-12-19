@@ -1,0 +1,57 @@
+# Hand-edited catalog for Hansen Global Forest Change 2000-2025 (Stats Ledger parcel, task 02).
+# The ledger counts tree loss by year where tree cover in 2000 reached the threshold below.
+# Release facts, the grid check and the route chosen are in seed/README.md ("hansen gfc 2025 v1.13").
+id: hansen-gfc-2025-v1
+title: Tree loss 2001-2025
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  # Hansen's 10 degree tiles are 40,000 x 40,000 cells on the sprout grid, so no resampling is needed.
+source:
+  name: Hansen/UMD/Google/USGS/NASA Global Forest Change
+  release: GFC-2025-v1.13
+  published: 2026-03-16
+  url: https://glad.earthengine.app/view/global-forest-change
+  download: https://storage.googleapis.com/earthenginepartners-hansen/GFC-2025-v1.13/download.html
+  bucket: gs://earthenginepartners-hansen/GFC-2025-v1.13/
+  licence: CC BY 4.0
+  # Shown with the data. The credit also says the loss is limited to cells with tree cover at the threshold.
+  credit: "Source: Hansen/UMD/Google/USGS/NASA"
+  citation: >-
+    Hansen, M. C., P. V. Potapov, R. Moore, M. Hancher, S. A. Turubanova, A. Tyukavina, D. Thau,
+    S. V. Stehman, S. J. Goetz, T. R. Loveland, A. Kommareddy, A. Egorov, L. Chini, C. O. Justice,
+    and J. R. G. Townshend. 2013. High-Resolution Global Maps of 21st-Century Forest Cover Change.
+    Science 342 (15 November): 850-53.
+  # The publisher: pixel counts are a relative indicator, not an area estimate, and loss before 2011
+  # was not reprocessed with 2011-2025. The app labels the numbers as mapped loss.
+seed:
+  id: seed-hansen-gfc-2025-v1
+  path: gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/
+  # Copied as-is from the publisher's bucket on 19 December 2026, file names unchanged. Chosen by the user:
+  # the ledger reads whole tiles, which match the sprout blocks, so row strips cost nothing there.
+  route: copy-as-is
+  # Hansen names a tile by its north-west corner: 10N_010E covers 0 to 10 N, 10 to 20 E (sprout block E010N00).
+  object: "Hansen_GFC-2025-v1.13_{layer}_{tile}.tif"
+  # LZW, strips one row high, no overviews, no nodata flag.
+  layout: strips
+  layers:
+    lossyear:
+      # 0 no loss, 1-25 loss mainly in 2001-2025.
+      dtype: uint8
+      values: {no_loss: 0, first_year: 2001, last_year: 2025}
+      # Since v1.12 the publisher leaves out tiles without loss: 224 of 504, mostly ocean.
+      # A tile that is not listed reads as 0.
+      tile_count: 280
+      bytes: 9191150013
+    treecover2000:
+      # Canopy closure of vegetation taller than 5 m in 2000, percent 0-100.
+      dtype: uint8
+      tile_count: 504
+      bytes: 58875497056
+  # datamask (0 no data, 1 land, 2 water) is not copied.
+loss:
+  # A lossyear cell counts as tree loss where treecover2000 is at least this. Chosen by the user on
+  # 19 December 2026; the closest threshold to the FAO forest definition, which keeps savanna woodland.
+  treecover_threshold_percent: 10
