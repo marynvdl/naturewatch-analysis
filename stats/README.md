@@ -230,3 +230,7 @@ Five blocks (E030S30, E030S20, E030S10, E000N00, E020N00), 105 column blocks, on
 | `tallies-001-v1-pilot-202612191258` | 7286efa | 1,377 s; 105 column blocks, 219,160,730 bytes; sums 1,327 s (Hansen 990 → 196 s, oil and gas sites 354 → 48 s); peak 1.77 GB. Totals within 2e-15 of the run before; check passed (4,350,000 cells, the 2026 mine's 31 cells, the records). Scaled to the full plan: 19 task-hours, 11.8 GB, about $3.1–3.4 |
 
 The first check of the third pilot stopped on a short HTTP read of a Hansen COG that is whole in the bucket. The checks now retry reads (`GDAL_HTTP_MAX_RETRY`).
+
+### Full run
+
+`tallies-001-v1-202612191413`, code 8edcc6a: 40 tasks, 398 blocks, 5,359 column blocks, submitted 19 December 2026 at 14:15 UTC. Running.
