@@ -1,6 +1,8 @@
 # Stats
 
-How the pipelines fit together is [`docs/pipelines.md`](../docs/pipelines.md). This page is the cropland 2024 run. The folder was `facts/` until Database Honing task 07. The Stats Pipeline is paused: do not submit a run until a later parcel resumes it.
+How the pipelines fit together is [`docs/pipelines.md`](../docs/pipelines.md). This page has two parts: the cropland v1 run of 22 October 2026 (`cropland.py`), and the [ledger sample](#ledger-sample-stats-ledger-task-03) (`ledger.py`) of the Stats Ledger parcel, which resumes the Stats Pipeline. The folder was `facts/` until Database Honing task 07. Do not submit a run until the parcel's tasks 04 and 05 are approved.
+
+## Cropland v1 run (22 October 2026)
 
 Counts the sprout raster inside the current boundary of each South Africa conservation area in the app's `listed_places`, and writes three `place_stats` rows per place in one `stat_runs` row. The recipe is the catalog. This script reads it and does not edit it. The published run is a Google Batch job in `europe-west1`, started by hand. There is no orchestrator in this release, and no GitHub workflow for this step. Batch deletes the virtual machine when the task ends.
 
@@ -8,11 +10,11 @@ The hosted run of 22 October 2026 is recorded below. It wrote 941 rows to `facts
 
 A run first refuses unless the sprout is in `sprouts` and the method is in `stat_methods` with this script's summary. The app's migrations register both. It then stores a `running` run with its selection, the Batch job id, and the commit, and commits it. Every value and the run's `succeeded` status are written in one transaction. If anything fails after the run is stored, the run becomes `failed`, and no values are kept. `submit` stops when `stats/` or `cookbook/` has uncommitted changes, so the stored commit is what ran.
 
-## Overlap
+### Overlap
 
 Count each place on its own. Ground shared by two places stays in both rows. A total across places has to union the boundaries first. This step does not write a total.
 
-## What is stored
+### What is stored
 
 The sprout is `gs://nature-watch-bucket/sprouts/cropland/2024/v1/cropland-2024-zaf.tif`. The job reads its `version` and `class_values` metadata and stops if they differ from the recipe.
 
@@ -32,7 +34,7 @@ The three numbers are stored at full precision. Shown square kilometres use two 
 
 `stat_methods.summary` carries this formula (`fact_methods` until app task 07). The app migration that added it is `supabase/migrations/20261022190000_fact_methods.sql` in `naturewatch-app`.
 
-## Independent check
+### Independent check
 
 Before any row is written, the job checks three places and stops if a check fails.
 
@@ -50,7 +52,7 @@ Run on 22 October 2026. The stored figure is the area-weighted count. The other 
 | Kruger National Park | pixel centre, cropland | 11.455618 | 11.452442 |
 | Kruger National Park | pixel centre, valid | 19162.348919 | 19162.401447 |
 
-## Run
+### Run
 
 The laptop needs the GDAL Python bindings. From the repository root, with the virtualenv that already has them:
 
@@ -67,10 +69,123 @@ The pilot run is the Batch job. Export `DATABASE_URL` for the command below, the
 python stats/cropland.py submit
 ```
 
-## Cost for this step
+### Cost for this step
 
 Run on 22 October 2026 as Batch job `facts-cropland-2024-v1-20261022180517` in `europe-west1`. Spot `e2-standard-4`. The first attempt was preempted after a few minutes, before it wrote any rows. Batch retried once. That virtual machine was removed when the task ended. No virtual machine was left running.
 
 941 places. The successful Python process took 432 seconds and peaked at 1,479,888,896 bytes. Counting the polygons took 168 seconds. The five largest places took 37.5 percent of that counting time, so they did not dominate it. Kruger National Park was the slowest of them, at 19 seconds. The Batch task, including the preempted attempt, the image start, and the package install, ran for 872 seconds.
 
 Compute for both attempts is a few cents at the spot price. Reading the 39 MB raster in Europe and writing 941 rows is a fraction of a cent. The scratch copies were deleted. The database URL is in secret `naturewatch-facts-database-url`.
+
+## Ledger sample (Stats Ledger task 03)
+
+`ledger.py` builds the ledger on the laptop for three windows and the South Africa cropland, and checks it. Nothing is written to the bucket or the database. The design is in the [Stats Ledger parcel](https://github.com/marynvdl/naturewatch-app/blob/develop/docs/parcels/stats-ledger.md).
+
+- **Tally.** For each sprout and year, every cell holds the sum of (pixel spheroid area × the pixel's value for the band), in km², summed in float64. The pixel area is `pixel_area_km2` of the 22 October run. The cells lie on the sprout grid.
+- **Cover.** Each boundary is cut into 1° pieces. A cell the piece contains is interior. A cell whose inside the piece's edge crosses is rim. A cell the piece only touches is neither. Covers are Parquet, written through a file handle because GDAL's own Arrow has already registered the local file system.
+- **Stat.** A stat is the sum of the interior cells' tallies, plus the rim cells counted at full resolution with `area-weighted-spheroid-v1`: one exactextract call for each 1° piece, with one feature for each rim cell's part.
+- **Reverse index.** It maps each cell to the boundaries whose cover touches it.
+- **Corrections.** Cropland is counted with the corrections snapshot that the `-v4` recipes name. A pixel whose centre is inside a `remove` correction is not cropland, as in the tiles.
+
+The columns are 21 sprouts with 87 bands, read from the recipes:
+
+| Column | Bands |
+| --- | --- |
+| `cropland-<year>-v2`, 2015–2024 | `valid`, `crops` |
+| `buildings-2023-v2` | `valid`, `built` (Σ share × area) |
+| roads, railways, power lines, power sites, water works, `dams-2026-10-v3`, oil and gas sites | one per kind of the first band |
+| mines, pipelines | `any` |
+| `hansen-gfc-2025-v1` | `loss_2001` … `loss_2025`, where `treecover2000` ≥ 10% |
+
+The threat sprouts and Hansen have no nodata, so they have no `valid` band. GLAD cropland is 0 over water, not nodata, so the cropland `valid` area is not a land area.
+
+### Run
+
+```bash
+.venv/bin/pip install -r cookbook/requirements.txt -r stats/requirements.txt
+.venv/bin/python -m pytest stats/test_ledger.py
+python stats/ledger.py places     # read-only selects through the Supabase CLI in ../naturewatch-app
+python stats/ledger.py fetch      # needs gcloud; the token stays in the process
+python stats/ledger.py cropland
+python stats/ledger.py windows
+```
+
+Everything is kept in `data/ledger-sample/`, which git ignores. The results are in `data/ledger-sample/results/`.
+
+### Windows
+
+Chosen with the user on 19 December 2026. Each window counts the current eligible boundaries under the 100,000-vertex cap whose box meets it, each clipped to the window.
+
+| Window | Bounds | Boundaries |
+| --- | --- | --- |
+| `kruger-south` | 31–32° E, 25–26° S | 17: Kruger, Barberton, Songimvelo and 11 smaller reserves, Lubombo biosphere reserve, Barberton Makhonjwa, the Limpopo lowveld and Maputaland ecoregions |
+| `selous-nyerere` | 37.5–38.5° E, 7.5–10.5° S | 16: Selous G.R., Nyerere National Park, Mikumi, five WMAs and other areas, Selous World Heritage site, the Eastern Arc and Southern Swahili ecoregions. It crosses the 10° S block edge |
+| `niger-delta` | 6–7° E, 4.5–5.5° N | 15: nine reserves and forests, Upper Orashi Ramsar site, five ecoregions |
+
+The Western Polynesian ecoregion also matches the Tanzania window, because its box spans the antimeridian. Its clip is empty, so it drops out.
+
+### Checks
+
+**Windows.** Each column of every place at every cell size is compared with a direct count. The direct count is a full-resolution exactextract count of the same clipped shape, with no cells. There were 0 failures. The worst difference was 7.3e-10 km². The figures read back from float32 tallies also stay within the tolerance (0.01 km², or 0.001%).
+
+**Cropland against the 22 October run.** All 941 places were counted with cropland 2024 v2, each on the boundary version its stored rows used. All 941 are still current.
+
+- **856 places agree.** They match within the tolerance at every cell size.
+- **85 places differ, in their valid area only.** The ledger is larger in every case, by 0.01–9.3 km². Three of them also differ in cropland: Natal Drakensberg Park by 0.111 km², Mzimkulwana by 0.027 km² and Addo by 0.021 km².
+- **The cause is the v1 clip.** The places lie on the border or the coast. Sprout v1 was clipped to the South African mainland, and v2 has no clip. Counted only where v1 has data, v2 gives all 85 stored rows to within 3.5e-9 km², and no pixel differs between v1 and v2 there. The cell sizes do not change any of this.
+- **Corrections change none of the 941 places.** No area of the 16 December snapshot (103 areas) touches the South Africa box.
+
+### Cell size
+
+These are the three windows together (59,880 km²) and the 941 South Africa places, measured on the laptop from local copies.
+
+| | 0.01° | 0.02° | 0.05° |
+| --- | ---: | ---: | ---: |
+| Tally COGs, float32, windows | 3,314,666 B | 1,509,935 B | 627,879 B |
+| Tally COGs, float64, windows | 6,817,148 B | 2,979,108 B | 1,192,953 B |
+| Global tallies, float32, at 150 million km² of land | about 8.3 GB | about 3.8 GB | about 1.6 GB |
+| Tally time, windows, all columns | 9.2 s | 8.4 s | 8.1 s |
+| Rim cells per perimeter km, South Africa | 1.10 | 0.50 | 0.17 |
+| Rim pixels per place, South Africa, median | 51,200 | 96,000 | 200,000 |
+| Rim pixels per place, South Africa, maximum | 10,976,000 | 19,705,600 | 39,280,000 |
+| Cover time, 941 places | 3.2 s | 1.7 s | 0.9 s |
+| Count time, 941 places, one column | 10.7 s | 9.9 s | 9.7 s |
+| Count time, windows, all columns | 17.3 s | 17.7 s | 25.8 s |
+
+The global figures leave out ocean, which compresses to almost nothing. Counting every 10° block with data at most doubles them.
+
+**Recommended: 0.01° in float32.** It has the smallest rim, so a run reads the fewest pixels again. Its counts are as fast as or faster than the larger sizes. It costs the most storage, about $0.20 a month at $0.023 per GB, which is small. A finer reverse index also names fewer places for a changed cell.
+
+Laptop runs on 19 December 2026:
+
+| Command | Time | Peak memory |
+| --- | ---: | ---: |
+| `fetch` (78,494,794 bytes kept) | 557.5 s, then 62.7 s for the South Africa copy again | — |
+| `cropland` | 198.7 s | 3,046,359,040 B |
+| `windows` | 180.6 s | 2,028,634,112 B |
+
+The fetch read under 1 GB from the `EU` bucket, under $0.12 of internet egress. Most of it was Hansen's one-row strips across each 10° tile. The v1 check read the v1 raster's South Africa box once more (about 39 MB).
+
+### Expected global cost
+
+This is an estimate for approval. It is not a record. It uses the 0.01° cell, spot `e2-standard-2` at $0.049 a machine-hour with disk and address ([billing check](../tiles/README.md#billing-check)), and $0.02 a GiB to read or write `nature-watch-bucket` from `europe-west1`. A Batch vCPU is taken as half as fast as the laptop. The 32 CPU and 8 external address quotas allow at most 8 `e2-standard-2` tasks with addresses at once, or 16 without.
+
+**Task 04, the tally COGs.**
+
+- **Read:** every sprout once, about 112 GB (104 GiB): cropland 2015–2024 about 25 GB, Hansen 68.1 GB, Buildings v2 7.7 GB and the threat sprouts about 11 GB. That is $2.08.
+- **Compute:** the windows tally at 1.5e-4 s per km² for all columns. Over about 300 million km² of 10° blocks with data, that is about 13 laptop-hours, or about 13 `e2-standard-2` machine-hours: $0.64.
+- **Write:** 8–17 GB, $0.16–0.32.
+- **Storage:** $0.19–0.38 a month.
+- **Total:** about $3, within $4. The wall time is about 1–2 hours with 8 tasks.
+
+**Task 05, the covers and the reverse index.** There are 51,004 eligible boundaries under the cap: 153,714,175 vertices and 10,544,992 km of perimeter, with 807 ecoregions covering 122 million of the 148.6 million km². Covers take 0.05 ms per perimeter km, about 10 minutes, plus reading the shapes: under one machine-hour, under $0.05. The covers hold about 150 million cell rows, about 150–300 MB of Parquet, and the index about as much. That is under $0.02 a month.
+
+**Task 05, the first run.**
+
+- **Count:** 0.15 ms per perimeter km per column in the windows. For 21 columns that is about 9 laptop-hours, or about 9 machine-hours: $0.45. This is an upper bound, because the sample works out each rim cell's pixel coverage again for every column. A run can work it out once and use it for all 21.
+- **Read:** the tallies, 8–17 GB ($0.16–0.32), and the sprout blocks under the rims. Ecoregions cover all land, so that can approach one full read, up to $2.08. Running the places in block order reads each block once.
+- **Total:** about $1–3.
+
+**The database.** 87 bands for each of 51,004 places is about 4.4 million `place_stats` values. Today's rows take about 500 bytes each with their indexes (2,823 rows in 1,408 kB), which comes to about 2.2 GB. The database is 4,169 MB now. Task 05 chooses which values are stored, for example whether a percent and a valid coverage are stored or derived.
+
+Nothing global runs until the user approves these figures.
