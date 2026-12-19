@@ -136,6 +136,10 @@ Cropped laptop proof, 19 December 2026, against the local Supabase stack with tw
 
 The image of 31 October is reused, so no image is built or pushed. `--replace` keeps the 12 November build as the rollback copy. These are my estimates, not a quote.
 
+**Submitted 19 December 2026, 13:50 UTC**, approved by the user. First the 31 October rollback copy `v1/places.previous.pmtiles` (677,532,109 bytes) was deleted. Job `places-places-protected-areas-20261219135041`, `europe-west1`, command `submit --replace`, validation `none`. Output `gs://nature-watch-tiles/places/protected-areas/v1/places.pmtiles`, rollback copy `v1/places.previous.pmtiles` (the 12 November build).
+
+Status: `gcloud batch jobs describe places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`.
+
 ## Ecoregions, Ecoregions task 03
 
 Cropped laptop proof, 21 November 2026, against the local Supabase stack holding the 846 ecoregions from app Ecoregions task 01: `prove --recipe cookbook/recipes/places-ecoregions.yaml --bbox=29.5,-20.5,31.5,-19.5`. 5 ecoregions, 743,340 vertices. Proof passed at every zoom 0 to 12, with all 5 present from zoom 0. Archive 6,035,246 bytes, wall time 10.6 s, peak memory 689,487,872 bytes.
