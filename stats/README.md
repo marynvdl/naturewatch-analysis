@@ -188,4 +188,4 @@ This is an estimate for approval. It is not a record. It uses the 0.01° cell, s
 
 **The database.** 87 bands for each of 51,004 places is about 4.4 million `place_stats` values. Today's rows take about 500 bytes each with their indexes (2,823 rows in 1,408 kB), which comes to about 2.2 GB. The database is 4,169 MB now. Task 05 chooses which values are stored, for example whether a percent and a valid coverage are stored or derived.
 
-Nothing global runs until the user approves these figures.
+The user approved the 0.01° float32 cell and these figures on 19 December 2026. Task 04 writes the tallies.
