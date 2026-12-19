@@ -484,6 +484,9 @@ def new_mine_check(paths: list[str]) -> dict:
 def window_check(source: str) -> dict:
     """Every column over the three windows of task 03. source: pilot COGs, or the column VRTs."""
     ledger.authorize()
+    # A read from the bucket can come back short (19 December pilot check): retry it.
+    gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
+    gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
     cached = {}
     out = {"failures": [], "cells": 0}
     for column in ledger.all_columns():
