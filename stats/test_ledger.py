@@ -3,6 +3,7 @@
 Run: python -m pytest stats/test_ledger.py
 """
 import importlib.util
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -167,7 +168,8 @@ def test_corrections_clear_cropland_by_pixel_centre(tmp_path):
     text = json.dumps({"type": "FeatureCollection", "features": [
         {"type": "Feature", "id": "c1", "properties": {"years": [2024], "action": "remove"}, "geometry": shape.__geo_interface__}]})
     fixes = ledger.corrections.parse(text)
-    reader = ledger.Reader(COLUMN, {"v": path}, fixes)
+    column = dataclasses.replace(COLUMN, fix=ledger.crop_column(2024).fix)
+    reader = ledger.Reader(column, {"v": path}, fixes)
     out = reader.read(ledger.pixel_row(-25.0), ledger.pixel_col(31.0), 40, 40)["v"]
     assert out[0, 0] == 255
     assert (out[:20, :10] != 1).sum() == 20 * 10
