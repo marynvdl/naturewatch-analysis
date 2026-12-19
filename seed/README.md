@@ -142,3 +142,42 @@ The Batch job `seed-buildings-2023-v1` ran on one spot `e2-standard-2` from 06:3
 - **TEMPO:** the URL list matched the recipe's SHA-256. All 822,199 tiles passed the check. 131 mosaics and `summary.json` are in `seeds/buildings/tempo/2023q4/v1/`, 7,333,535,204 bytes. That is above the 2–6 GB estimate: a mosaic with few tiles is still about 16 MB, because cells with no source tile are stored as nodata. It is about $0.19 a month.
 - **Google:** all 145 blocks passed. 101,749,685,092 cells are covered and 1,398,072,834 of them are above 0. The highest value is 250, and no cell is 251–254. The 145 blocks and `summary.json` are 4,985,549,911 bytes, about $0.13 a month.
 - The first run's histogram wrote a `.tif.aux.xml` beside each Google block. Those 145 objects, about 240 KB, were deleted on 18 November 2026, and the script now turns that off.
+
+## hansen gfc 2025 v1.13
+
+Stats Ledger task 02. The recipe is [`cookbook/recipes/hansen-gfc-2025-v1.yaml`](../cookbook/recipes/hansen-gfc-2025-v1.yaml). There is no script: the seed is a plain copy of the publisher's files.
+
+### The release, read 19 December 2026
+
+- **Release:** `GFC-2025-v1.13`, put online on 16 March 2026 at `gs://earthenginepartners-hansen/GFC-2025-v1.13/`, a public `US` multi-region bucket with requester-pays off. Loss runs from 2001 to 2025. Every release from 2013 on is still in the bucket.
+- **Licence:** CC BY 4.0. Wherever the data is displayed, show the credit "Source: Hansen/UMD/Google/USGS/NASA". Cite Hansen et al. 2013, *Science* 342: 850–53. Link to https://glad.earthengine.app/view/global-forest-change, and say that loss is counted only where tree cover in 2000 reached the threshold. The download page asks users to register, but does not require it.
+- **The publisher's notes:** pixel counts are a relative indicator, not an area estimate. Loss before 2011 was not reprocessed the way 2011–2025 was, so comparisons across 2011 need care.
+- **Grid:** every tile is 40,000 × 40,000 cells, EPSG:4326, 0.00025°, edges on whole degrees. That is the sprout grid. A tile is named by its north-west corner: `10N_010E` is sprout block `E010N00`. Tiles are uint8, LZW, in strips one row high, with no overviews and no nodata flag.
+- **Layers kept:**
+  - `lossyear`: 0, or 1–25 for 2001–2025. The download page says 1–20, but the files hold 1–25.
+  - `treecover2000`: percent 0–100.
+- **Layers not copied:** `datamask`, `gain`, `first` and `last`.
+- **Missing `lossyear` tiles:** v1.12 and v1.13 list 280 `lossyear` tiles but 504 of every other layer. The 224 missing tiles are mostly ocean, and some of them hold land. `10S_180W` (Samoa) and `00N_070E` both had no loss at all in v1.11, so a missing tile means no loss and reads as 0.
+- **Read test:** the 4,000 rows from 5° N to 4° N of `lossyear 10N_010E` read from the publisher's bucket over HTTPS in 2.4 s. That is 10.4 MB compressed, about 4.3 MB/s on one connection from the laptop.
+
+### Route, chosen by the user on 19 December 2026
+
+Copy as-is, not read in place and not rewritten as COGs. The ledger reads whole tiles, which line up with the sprout blocks, so row strips cost nothing there. An exact copy can be checked by checksum. A copy also keeps repeated ledger runs off the publisher's bill and keeps the seed in place if the publisher moves the release or turns on requester-pays.
+
+The threshold is 10% `treecover2000`, chosen by the user. It is the closest to the FAO forest definition and keeps savanna woodland. It is a value in the recipe, applied when the ledger reads the tiles. The seed keeps the raw layers.
+
+### Copy, 19 December 2026
+
+```bash
+gcloud storage cp -I gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/ < urls.txt
+```
+
+`urls.txt` lists the 784 `lossyear` and `treecover2000` objects from the release. The copy ran server-side from 07:05 to 07:16 UTC, at about 100 MiB/s, and the laptop was not on the path.
+
+- **Result:** `gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/` holds 280 `lossyear` tiles (9,191,150,013 bytes) and 504 `treecover2000` tiles (58,875,497,056 bytes), 68,066,647,069 bytes in all, with the publisher's file names.
+- **Check:** every object's name, size and CRC32C equals the source listing. The test window, read again from our copy, gives the same counts: 149,910,008 cells without loss, 887,230 with loss in 2025, and 10,089,992 with any loss.
+- **Cost:**
+  - Writes: under $0.01 for 784 objects, plus about $1.30 of multi-region replication.
+  - Storage: about $1.65 a month for 63.4 GiB in the EU bucket.
+  - Transfer out of the publisher's bucket: billed to the publisher, because requester-pays is off.
+  - Check: one `lossyear` tile downloaded, about $0.002.
