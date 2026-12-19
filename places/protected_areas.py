@@ -7,8 +7,8 @@ recognitions (places-recognitions.yaml), and the ecoregions
 (places-ecoregions.yaml).
 Each feature is the current boundary of a published place of the recipe's
 types. It carries the properties the recipe lists: places.id, the boundary's
-area_km2, and, when listed, the cropland percent from place_stats_preferred
-and the place's place_type_id. Colour is applied in the client. The tile engine is Tippecanoe
+area_km2, and, when listed, the cropland percent from place_stats_preferred,
+the place's place_type_id, and its area_role. Colour is applied in the client. The tile engine is Tippecanoe
 (felt/tippecanoe 2.x), which streams newline-delimited GeoJSON and writes
 PMTiles directly. GDAL and OGR read, validate, and prove the archive.
 A laptop prove writes a local archive and does not upload. The hosted
@@ -56,12 +56,13 @@ SECRET = "naturewatch-facts-database-url"
 BATCH_ENV = "NATUREWATCH_PLACES_BATCH"
 # Every archive carries id and area_km2 first. The others are optional.
 REQUIRED_PROPERTIES = ("id", "area_km2")
-OPTIONAL_PROPERTIES = ("cropland_percent", "place_type_id")
+OPTIONAL_PROPERTIES = ("cropland_percent", "place_type_id", "area_role")
 PROPERTY_TYPES = {
     "id": "string",
     "area_km2": "float",
     "cropland_percent": "float",
     "place_type_id": "string",
+    "area_role": "string",
 }
 PREVIOUS_NAME = "places.previous.pmtiles"
 FETCH_ROWS = 200
@@ -85,6 +86,7 @@ class PlaceFeature:
     cropland_percent: float | None
     wkb: bytes
     place_type_id: str | None = None
+    area_role: str | None = None
 
 
 def load_recipe(path: Path) -> dict:
@@ -126,7 +128,7 @@ def places_contract(recipe: dict) -> dict:
         or len(set(properties)) != len(properties)
     ):
         problems.append(
-            "tiles.properties must be id, area_km2, then any of cropland_percent, place_type_id"
+            "tiles.properties must be id, area_km2, then any of cropland_percent, place_type_id, area_role"
         )
     bands = tiles.get("minzoom_by_area_km2") or []
     if not bands:
@@ -217,12 +219,16 @@ def place_from_feature(feature: ogr.Feature) -> PlaceFeature:
     place_type = None
     if definition.GetFieldIndex("place_type_id") >= 0:
         place_type = feature.GetField("place_type_id")
+    role = None
+    if definition.GetFieldIndex("area_role") >= 0:
+        role = feature.GetField("area_role")
     return PlaceFeature(
         id=str(feature.GetField("id")),
         area_km2=float(feature.GetField("area_km2")),
         cropland_percent=None if crop is None else float(crop),
         wkb=polygonal_wkb(geom),
         place_type_id=None if place_type is None else str(place_type),
+        area_role=None if role is None else str(role),
     )
 
 
@@ -245,6 +251,7 @@ select
   boundary.place_id::text as id,
   boundary.area_km2,
   places.place_type_id,
+  places.area_role,
   crops.value as cropland_percent,
   extensions.ST_AsBinary(boundary.geom) as geom
 from public.place_boundaries as boundary
@@ -348,6 +355,7 @@ def stream_places(
                     cropland_percent=None if crop is None else float(crop),
                     wkb=wkb,
                     place_type_id=str(row["place_type_id"]),
+                    area_role=row["area_role"],
                 )
 
 
@@ -362,6 +370,10 @@ def feature_line(place: PlaceFeature, recipe: dict) -> str:
         if not place.place_type_id:
             raise SystemExit(f"{place.id} has no place_type_id")
         properties["place_type_id"] = place.place_type_id
+    if "area_role" in contract["properties"]:
+        if not place.area_role:
+            raise SystemExit(f"{place.id} has no area_role")
+        properties["area_role"] = place.area_role
     geometry = ogr.CreateGeometryFromWkb(place.wkb).ExportToJson(["COORDINATE_PRECISION=7"])
     return (
         '{"type":"Feature","properties":'
@@ -450,6 +462,7 @@ def ids_by_zoom(path: Path, zoom: int) -> dict[str, dict]:
         # A layer with no cropland percent anywhere has no such field.
         has_crop = layer.GetLayerDefn().GetFieldIndex("cropland_percent") >= 0
         has_type = layer.GetLayerDefn().GetFieldIndex("place_type_id") >= 0
+        has_role = layer.GetLayerDefn().GetFieldIndex("area_role") >= 0
         for feature in layer:
             place_id = str(feature.GetField("id"))
             if place_id in found:
@@ -459,6 +472,7 @@ def ids_by_zoom(path: Path, zoom: int) -> dict[str, dict]:
                 "area_km2": feature.GetField("area_km2"),
                 "cropland_percent": None if crop is None else float(crop),
                 "place_type_id": feature.GetField("place_type_id") if has_type else None,
+                "area_role": feature.GetField("area_role") if has_role else None,
             }
     dataset = None
     return found
@@ -492,7 +506,7 @@ def prove_archive(
 ) -> dict:
     """Check every zoom from min to max.
 
-    expected maps id to {"minzoom", "area_km2", "cropland_percent"}.
+    expected maps id to {"minzoom", "area_km2", "cropland_percent", "place_type_id", "area_role"}.
     A place must be absent below its minzoom and present at and after it.
     Every id is present by full_by_zoom. Copied fields are checked at max zoom.
     """
@@ -529,6 +543,8 @@ def prove_archive(
             problems.append(f"{place_id} cropland percent was not copied")
         if got["place_type_id"] != row.get("place_type_id"):
             problems.append(f"{place_id} place_type_id was not copied")
+        if got["area_role"] != row.get("area_role"):
+            problems.append(f"{place_id} area_role was not copied")
     largest = largest_tile_by_zoom(path)
     if problems:
         shown = "; ".join(problems[:10])
@@ -537,7 +553,7 @@ def prove_archive(
 
 
 def expected_from(
-    info: dict, areas: dict[str, tuple[float, float | None, str | None]]
+    info: dict, areas: dict[str, tuple[float, float | None, str | None, str | None]]
 ) -> dict[str, dict]:
     return {
         place_id: {
@@ -545,6 +561,7 @@ def expected_from(
             "area_km2": areas[place_id][0],
             "cropland_percent": areas[place_id][1],
             "place_type_id": areas[place_id][2],
+            "area_role": areas[place_id][3],
         }
         for place_id, zoom in info["minzooms"].items()
     }
@@ -560,10 +577,11 @@ def build_and_prove(
     work = dest.parent
     work.mkdir(parents=True, exist_ok=True)
     source = work / "places.ndjson"
-    areas: dict[str, tuple[float, float | None, str | None]] = {}
+    areas: dict[str, tuple[float, float | None, str | None, str | None]] = {}
     contract = places_contract(recipe)
     keeps_crop = "cropland_percent" in contract["properties"]
     keeps_type = "place_type_id" in contract["properties"]
+    keeps_role = "area_role" in contract["properties"]
 
     def remember(items: Iterator[PlaceFeature]) -> Iterator[PlaceFeature]:
         for item in items:
@@ -571,6 +589,7 @@ def build_and_prove(
                 item.area_km2,
                 item.cropland_percent if keeps_crop else None,
                 item.place_type_id if keeps_type else None,
+                item.area_role if keeps_role else None,
             )
             yield item
 

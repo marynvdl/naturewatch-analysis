@@ -26,6 +26,8 @@ tiles:
     - id
     - area_km2
     - cropland_percent
+    # management_unit or additional_designation, from places.area_role.
+    - area_role
   # A place is written from this zoom through max_zoom. Larger first.
   minzoom_by_area_km2:
     - { area_km2: 1000, minzoom: 0 }

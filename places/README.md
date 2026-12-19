@@ -12,12 +12,13 @@ The ecoregion archive is `gs://nature-watch-tiles/places/ecoregions/v1/ecoregion
 
 ## What a feature contains
 
-The recipe names the vector layer and the properties. `id` and `area_km2` come first, then any of `cropland_percent` and `place_type_id`. The protected-area layer is `places` with `cropland_percent`. The recognition layer is `recognitions` with `place_type_id`, and has no `stats:` block. The ecoregion layer is `ecoregions` with `id` and `area_km2` only. Each feature carries:
+The recipe names the vector layer and the properties. `id` and `area_km2` come first, then any of `cropland_percent`, `place_type_id` and `area_role`. The protected-area layer is `places` with `cropland_percent` and `area_role`. The recognition layer is `recognitions` with `place_type_id`, and has no `stats:` block. The ecoregion layer is `ecoregions` with `id` and `area_km2` only. Each feature carries:
 
 - `id` — `places.id`
 - `area_km2` — the current boundary's area
 - `cropland_percent` — the `crops_percent` value for 2024 in `place_stats_preferred`, omitted when there is none. Its sprout and method are the app's `stat_selections` row, not the recipe.
 - `place_type_id` — the place's type, for example `world_heritage_site`. A place without one stops the build.
+- `area_role` — `management_unit` or `additional_designation`, from `places.area_role` (app decision record 25). The app hides additional designations by it. A place without one stops the build.
 
 `place_boundaries.geom` is read with the same database URL as the stats step. It is not granted to `anon`. The archive does not include names or a polygon download.
 
@@ -27,11 +28,11 @@ Larger places are written from a lower zoom. The bands are on the recipe: 1,000 
 
 Tippecanoe 2.79.0 from [felt/tippecanoe](https://github.com/felt/tippecanoe) (`tippecanoe --version` prints `v2.79.0`). The Debian package is older and cannot write PMTiles. `places/Dockerfile` builds that tag on `ghcr.io/osgeo/gdal:ubuntu-small-3.11.4` for the Batch job. The image is `europe-west1-docker.pkg.dev/nature-watch-387210/places/places-tippecanoe:2.79.0`. It is not built or pushed yet; that waits for approval. Tile encoding is Mapbox Vector Tile inside PMTiles. GDAL and OGR read, validate, and prove.
 
-Flags, from `TIPPECANOE_FLAGS` and the protected-area recipe. The recognition recipe has `-l recognitions`, and `place_type_id` (a string) in place of `cropland_percent`:
+Flags, from `TIPPECANOE_FLAGS` and the protected-area recipe. The recognition recipe has `-l recognitions`, and `place_type_id` (a string) in place of `cropland_percent` and `area_role`:
 
 ```
--l places -Z 0 -z 12 --simplification=1 -y id -y area_km2 -y cropland_percent
--T id:string -T area_km2:float -T cropland_percent:float
+-l places -Z 0 -z 12 --simplification=1 -y id -y area_km2 -y cropland_percent -y area_role
+-T id:string -T area_km2:float -T cropland_percent:float -T area_role:string
 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --read-parallel --force
 ```
 
@@ -81,7 +82,7 @@ Batch deletes the virtual machine when the task ends. Cancel with `gcloud batch 
 
 ## Rebuild after admin changes
 
-Admins change places in the app: they hide a place, show it again, or approve a replacement boundary (app Shaping Boundaries task 05). The archives change only when rebuilt, so the map lags. Until then the app leaves hidden places out of what it draws. It cannot draw a new boundary, or a place shown again after a rebuild left it out.
+Admins change places in the app: they hide a place, show it again, approve a replacement boundary (app Shaping Boundaries task 05), or change a conservation area's role (app Management Units). A role change reaches the map at the next protected-area rebuild. The archives change only when rebuilt, so the map lags. Until then the app leaves hidden places out of what it draws. It cannot draw a new boundary, or a place shown again after a rebuild left it out.
 
 Rebuilds are started by hand, per batch of changes, after approval. There is no schedule. Rebuild only the archives whose places changed: `conservation_area` places are in protected areas, the six recognition types in recognitions, and ecoregions in ecoregions.
 
@@ -116,6 +117,50 @@ Largest tile in bytes (compressed, as stored):
 | Germany and Benelux | 3,016 | 4,420 | 26,818 | 96,479 | 336,916 | 351,694 | **636,038** | 388,810 | 238,611 | 121,601 | 61,745 | 36,765 | 25,257 |
 
 **Finding.** Germany and Benelux has a zoom 6 tile of 636,038 bytes, above the 500 KB mark, and zoom 4 and 5 are near 340 to 350 KB. This is with every place kept and no cap. It is what keeping all places at zoom 6 costs in dense regions. The global archive is likely to have similar or larger tiles. Reported, not reduced.
+
+## Area roles, Management Units task 07
+
+Cropped laptop proof, 19 December 2026, against the local Supabase stack with two made-up conservation areas in the window, a management unit and an additional designation inside it, removed afterwards: `prove --bbox=29.5,-20.5,31.5,-19.5`. Proof passed at every zoom 0 to 12, and each feature carried its role at zoom 12. Archive 12,181 bytes, wall time 0.4 s, peak memory 137,150,464 bytes.
+
+**Expected cost, before the run.** Hosted, read only: 39,450 published conservation areas, all with a role (37,320 management units, 2,130 additional designations), 2,219 MB of stored geometry. The 12 November build read 39,457.
+
+| Item | Estimate |
+| --- | --- |
+| Delete the rollback copy `v1/places.previous.pmtiles` (the 31 October build) | free |
+| Database read from the Batch job | about 2.5 to 3 GB |
+| Archive | about 490 MB, as on 12 November; the role adds a few bytes a feature |
+| Batch run | about 26 minutes on spot `e2-standard-8`, `europe-west1`, `maxRunDuration` 7,200 s, one retry |
+| Peak memory | about 5 GiB, inside the 32 GiB machine |
+| Machine time | about $0.04, plus cents of disk and logging |
+| Storage | the archive and its rollback copy, about 1 GB, about $0.02 a month |
+
+The image of 31 October is reused, so no image is built or pushed. `--replace` keeps the 12 November build as the rollback copy. These are my estimates, not a quote.
+
+**Submitted 19 December 2026, 13:50 UTC**, approved by the user. First the 31 October rollback copy `v1/places.previous.pmtiles` (677,532,109 bytes) was deleted. Job `places-places-protected-areas-20261219135041`, `europe-west1`, command `submit --replace`, validation `none`. Output `gs://nature-watch-tiles/places/protected-areas/v1/places.pmtiles`, rollback copy `v1/places.previous.pmtiles` (the 12 November build).
+
+Status: `gcloud batch jobs describe places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete places-places-protected-areas-20261219135041 --location=europe-west1 --project=nature-watch-387210`.
+
+**Result: SUCCEEDED**, ended 14:11 UTC, no retry. Proof passed at every zoom 0 to 12, with every feature's role copied. `Cache-Control: no-cache`, and the range request answered 206, in the job and again from the laptop.
+
+| Measure | Places |
+| --- | --- |
+| Places | 39,450 (915 with a cropland percent): 37,320 management units and 2,130 additional designations |
+| Bytes stored | 512,228,557 (489 MiB), 20,517,549 more than on 12 November |
+| Batch run duration | 1,177 s |
+| Script wall time | 1,170 s |
+| Peak memory | 4,667,256,832 bytes (4.3 GiB) |
+| Present at zoom 0 and 1, 2, 3, 4 and 5 | 2,867; 6,452; 12,170; 22,334 |
+| Present from zoom 6 | all 39,450 |
+
+Largest tile in bytes (compressed, as stored):
+
+| Zoom | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Places | 173,104 | 82,424 | 154,744 | 189,095 | 334,302 | 253,120 | 402,032 | 348,552 | 278,223 | 131,800 | 164,033 | 93,069 | 58,134 |
+
+Every tile is under 500 KB, within 1 KB of the 12 November build at each zoom.
+
+**Cost.** About 20 minutes on spot `e2-standard-8`, roughly $0.03 at my estimate of $0.10 an hour, plus cents of disk and logging. This is an estimate, not a bill. Storage is about 1 GB across the archive and its rollback copy, about $0.02 a month.
 
 ## Ecoregions, Ecoregions task 03
 

@@ -86,7 +86,7 @@ def test_the_places_recipe_names_the_protected_areas_archive():
     assert recipe["tiles"]["scheme"] == "pmtiles"
     assert recipe["tiles"]["min_zoom"] == 0
     assert recipe["tiles"]["max_zoom"] == 12
-    assert recipe["tiles"]["properties"] == ["id", "area_km2", "cropland_percent"]
+    assert recipe["tiles"]["properties"] == ["id", "area_km2", "cropland_percent", "area_role"]
 
 
 def test_the_recognitions_recipe_names_its_archive():
