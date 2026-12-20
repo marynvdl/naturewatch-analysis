@@ -235,4 +235,15 @@ The first check of the third pilot stopped on a short HTTP read of a Hansen COG 
 
 `tallies-001-v1-202612191413`, code 8edcc6a: 40 tasks, 398 blocks, 5,359 column blocks, submitted 19 December 2026 at 14:15 UTC, ran 9,640 s. 38 tasks succeeded. Tasks 7 and 15 failed on their first upload (`gdal.MkdirRecursive` in the bucket: unknown error), so 245 column blocks of 16 blocks had no record. Uploads now retry.
 
-`tallies-001-v1-rerun-202612191917`, code 9f28640: task groups 7 and 15 (`submit --groups 7,15`). Running.
+`tallies-001-v1-rerun-202612191917`, code 9f28640: task groups 7 and 15 (`submit --groups 7,15`), 1,695 s. It skipped the blocks already written and wrote the rest.
+
+| | |
+| --- | --- |
+| Blocks | 5,359 records of 5,359 column blocks, each with a COG except 20 Hansen blocks with no loss at 10% cover |
+| Bytes | 4,719,575,401 under `tallies/`: Hansen 1,950,942,870, roads 437,837,872, Buildings 309,988,903, each cropland year 175,599,082–185,730,922, the other threat columns 7,688,651–81,129,851 |
+| Time | 72,202 s summed over the blocks (20.1 hours). The tasks ran 19.78 hours in the first job (longest 36 min) and 0.94 hours in the rerun |
+| Peak memory | 2,385,866,752 bytes in any block |
+| Check | `collect` wrote every column's VRT and `tally.json` on 20 December 2026. `check`: 4,350,000 window cells through the VRTs, 0 failures; the 2026 mine's 31 cells, 0 failures |
+| Cost | About 21.5 machine-hours of spot `n2-standard-2` with start-up, about $0.75–1.05. Reading the sprouts from the `EU` bucket about $2.08 and writing 4.7 GB about $0.09. The three pilots about $0.25. About $3.2–3.5 in all, under the $4 approved. Rates as in the task 03 estimate, not a billing export. Storage about $0.11 a month at $0.023 per GB |
+
+The pilot objects and code in `gs://nature-watch-bucket/scratch/tallies/`, 220,316,791 bytes, were deleted afterwards.

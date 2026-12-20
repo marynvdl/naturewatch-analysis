@@ -31,7 +31,7 @@ from compare import CACHE, CELL, SUB, Grid  # noqa: E402
 CUT = 0.2
 LONE_M = 100.0
 OUT = CACHE / "cut-test"
-SPROUT = "gs://nature-watch-bucket/sprouts/buildings/2023/v1/buildings-2023.vrt"
+SPROUT = "gs://nature-watch-bucket/sprouts/buildings/2023/v2/buildings-2023.vrt"  # v1 was deleted on 20 December 2026
 SCALES = (0.5, 2.0, 4.0)
 
 
