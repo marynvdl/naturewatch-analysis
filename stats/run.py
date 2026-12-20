@@ -28,7 +28,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -75,6 +77,7 @@ SHAPES_AT_ONCE = 100
 STRIPED_THEMES = {"hansen-gfc"}
 STRIP_ROWS = ledger.to_px(1)
 STRIP_BANDS_KEPT = 3  # about 1 GB
+COLUMN_THREADS = 8  # the columns of a place read at once; each read mostly waits on the bucket
 GDAL_CACHE = int(2.5 * 2**30)  # the source tiles of a task's nearby places, with room for one Hansen band
 CODE_FILES = ("stats/run.py", *tallies.CODE_FILES)
 CROP_PERIOD = date(2024, 1, 1)  # the year place_crops_percent reads
@@ -303,22 +306,49 @@ class BlockReader:
         return {name: np.concatenate(p) if len(p) > 1 else p[0] for name, p in parts.items()}
 
 
-def count_boundary(shape, columns, readers: dict, cell_readers: dict):
-    """Every band of every column for one shape. Returns the cover and {column id: sums}."""
+SECONDS: dict = {}  # seconds a task spent on the covers and on each column, summed over threads
+_SECONDS_LOCK = threading.Lock()
+
+
+def add_seconds(part: str, seconds: float) -> None:
+    with _SECONDS_LOCK:
+        SECONDS[part] = SECONDS.get(part, 0.0) + seconds
+
+
+def count_boundary(shape, columns, readers: dict, cell_readers: dict, pool=None):
+    """Every band of every column for one shape. Returns the cover and {column id: sums}.
+
+    With a thread pool the columns read at once: each has its own files, and a read mostly waits on the bucket."""
+    t0 = time.perf_counter()
     cov = ledger.cover(shape, K)
     windows = rim_windows(cov)
     pieces = interior_pieces(cov)
-    sums = {}
-    for column in columns:
+    add_seconds("covers", time.perf_counter() - t0)
+
+    def one(column):
+        t = time.perf_counter()
         nb = len(column.bands)
-        sums[column.id] = column_interior(cell_readers[column.id], nb, pieces) + column_rim(readers[column.id], windows)
-    return cov, sums
+        sums = column_interior(cell_readers[column.id], nb, pieces) + column_rim(readers[column.id], windows)
+        add_seconds(column.id, time.perf_counter() - t)
+        return column.id, sums
+
+    return cov, dict(pool.map(one, columns) if pool is not None else map(one, columns))
 
 
 def count_group(shapes, ids: list[str], columns, readers: dict, cells: dict):
     """Count each (boundary id, shape). A boundary that fails, has no polygon or is missing is an issue."""
-    counted, covers, issues, rim_px = {}, {}, [], 0
+    counted, covers, issues = {}, {}, []
     seen = set()
+    with ThreadPoolExecutor(COLUMN_THREADS) as pool:
+        _count_shapes(shapes, columns, readers, cells, pool, counted, covers, issues, seen)
+    for bid in ids:
+        if bid not in seen:
+            issues.append({"boundary_id": bid, "outcome": "skipped", "reason": "boundary not found"})
+    rim_px = sum(len(cov.rim) for cov in covers.values()) * K * K
+    return counted, covers, issues, rim_px
+
+
+def _count_shapes(shapes, columns, readers, cells, pool, counted, covers, issues, seen) -> None:
     for bid, shape in shapes:
         seen.add(bid)
         if shape is None:
@@ -326,21 +356,16 @@ def count_group(shapes, ids: list[str], columns, readers: dict, cells: dict):
             continue
         t0 = time.perf_counter()
         try:
-            cov, sums = count_boundary(shape, columns, readers, cells)
+            cov, sums = count_boundary(shape, columns, readers, cells, pool)
         except Exception as error:  # One boundary must not stop the group.
             issues.append({"boundary_id": bid, "outcome": "failed", "reason": f"{type(error).__name__}: {error}"[:500]})
             print(f"{bid}: failed: {type(error).__name__}: {error}", flush=True)
             continue
         cov.rim_parts = []  # the covers keep only the cells; an ecoregion's rim shapes are large
         counted[bid], covers[bid] = sums, cov
-        rim_px += len(cov.rim) * K * K
         seconds = time.perf_counter() - t0
         if seconds > 60:
             print(f"{bid}: {seconds:.0f}s, {len(cov.interior)} interior and {len(cov.rim)} rim cells", flush=True)
-    for bid in ids:
-        if bid not in seen:
-            issues.append({"boundary_id": bid, "outcome": "skipped", "reason": "boundary not found"})
-    return counted, covers, issues, rim_px
 
 
 def place_stat_rows(column, sums, sprout_period: tuple[date, date]) -> list[tuple[str, date, date, float]]:
@@ -500,6 +525,7 @@ def run_count(plan: dict, work: Path) -> None:
         "bytes": sizes,
         "seconds": round(time.perf_counter() - started, 1),
         "peak_memory_bytes": batch.peak_memory_bytes(),
+        "part_seconds": {k: round(v, 1) for k, v in sorted(SECONDS.items(), key=lambda kv: -kv[1])},
         "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     gcs.vsi_write_text(gcs.gs_to_vsi(record_path), json.dumps(record, indent=1) + "\n")

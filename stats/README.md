@@ -295,3 +295,7 @@ Both succeeded. The count job ran 1,760 s, 1,718 s of it counting; peak memory 3
 The places in a block now go north to south, so a task reads each Hansen band once, and a counted place keeps only its cells, not its rim shapes.
 
 `ledger-001-pilot-count-202612201646`, code e7a2f77, counts the 941 places again into the same prefix. The first pilot's counts and covers there were deleted, and its check results were kept.
+
+It succeeded with the same results: 941 places, no issues, 87 rows each; cropland 2024 matches task 03 for all 941, and the 24 checked places agree. But it counted in 1,744 s, no faster, with peak memory 4.46 GB. On Batch, in the bucket's region, reading again is cheap, so the strips and the cache were not what held it back. About 120,000 small reads, one after another, each wait about 14 ms on the bucket.
+
+The columns of a place now read at once in 8 threads. Each column has its own files. On the laptop, the 30 places took 298 s instead of 582 s. The group record now gives the seconds spent on the covers and on each column (`part_seconds`).
