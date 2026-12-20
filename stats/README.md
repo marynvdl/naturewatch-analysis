@@ -286,3 +286,12 @@ Both succeeded. The count job ran 1,760 s, 1,718 s of it counting; peak memory 3
 - **Counts.** 941 of 941 boundaries, no issues, 87 rows each (81,867). Counts 209,461 bytes, covers 231,519, index 170,110. Rim 110,552,000 pixels.
 - **`pilotcheck`.** Cropland 2024 matches task 03's corrected 0.01° counts for all 941 places. The 24 checked places (20 direct counts, 5 rim passes) agree in every column and band.
 - **Scaled to the full run.** The full selection has 50,990 boundaries with 10.54 million km of perimeter, 167 times the pilot's 62,989 km. Scaled by perimeter, the count takes about 80 task-hours, 4 times the approved estimate, and about 10 hours with 8 tasks at once. That is about $2.8–3.9 in machine time at task 04's rates. Reading the sprouts under the rims adds up to $2.1, for about $3.4–6.0 in all. That can go over the $4 approved, so the full run waits.
+
+**Profile.** On the laptop, 30 of the pilot places took 494 s, and 338 s a second time with every read already fetched. Nearly all of it was reading the sprouts under the rims; the covers and exactextract took under a second. Two causes:
+
+- Hansen's GeoTIFFs are strips one row high and 10° wide. Every rim window read its rows whole, about 32 MB for 400 × 400 pixels. Hansen now reads 1° bands of whole rows once, keeps 3 bands in memory, and closes its files, which frees their strips from GDAL's cache.
+- With the strips in it, the 1 GB GDAL cache dropped the other columns' tiles before nearby places read them again. The cache is now 2.5 GB. With both changes the second pass of the 30 places read the other 20 columns in 0.1 s.
+
+The places in a block now go north to south, so a task reads each Hansen band once, and a counted place keeps only its cells, not its rim shapes.
+
+`ledger-001-pilot-count-202612201646`, code e7a2f77, counts the 941 places again into the same prefix. The first pilot's counts and covers there were deleted, and its check results were kept.
