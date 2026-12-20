@@ -76,6 +76,7 @@ seeds:
 sprout:
   id: buildings-2023-v1
   path: gs://nature-watch-bucket/sprouts/buildings/2023/v1/
+  # Deleted on 20 December 2026 (Stats Ledger task 04), after the tallies read v2. Version 2 replaces it.
   # One two-band COG per 10 degree block that meets a Google block or a TEMPO mosaic, named as the
   # Google seed: blocks/<block>.tif, with blocks/<block>.json written after it. No overviews.
   # buildings-2023.vrt is the global grid over them. A block without a COG reads share 255, source 0.

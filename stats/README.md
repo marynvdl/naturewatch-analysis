@@ -189,3 +189,61 @@ This is an estimate for approval. It is not a record. It uses the 0.01° cell, s
 **The database.** 87 bands for each of 51,004 places is about 4.4 million `place_stats` values. Today's rows take about 500 bytes each with their indexes (2,823 rows in 1,408 kB), which comes to about 2.2 GB. The database is 4,169 MB now. Task 05 chooses which values are stored, for example whether a percent and a valid coverage are stored or derived.
 
 The user approved the 0.01° float32 cell and these figures on 19 December 2026. Task 04 writes the tallies.
+
+## Tally COGs (Stats Ledger task 04)
+
+`tallies.py` writes the tallies of every ledger column on Batch, at 0.01° in float32, with the code of the ledger sample (`ledger.tally` and `ledger.write_tally`).
+
+- **Objects.** Each column is under `gs://nature-watch-bucket/tallies/<column>/0.01/v1/`: one COG per 10° block (`blocks/<block>.tif`, named by its south-west corner, 1,000 × 1,000 cells, one named band per ledger band, in km²), a record per block (`blocks/<block>.json`, with each band's total in float64), `<column>.vrt` over the global 0.01° grid, and `tally.json` (sources, bands and what each sums, cell, corrections snapshot, code commit, blocks, totals).
+- **Blocks.** A column has the blocks its sprout VRT reaches, and Hansen those with a `lossyear` tile. A block whose bands are all 0 writes only its record. The VRT has no nodata, so a block without a COG reads as 0.
+- **Reading.** A block reads each sprout through a block-sized VRT of the sprout's VRT. Where the sprout does not reach, a sprout with nodata reads as nodata, and one without reads as 0.
+- **Bands.** A kind column (one band per kind) and Hansen (one band per loss year at 10% cover) give each pixel the index of the one band it counts, and `ledger.sorted_cells` sums the cells in one pass. Other columns compute each band in turn. Both give the same sums (`test_the_one_pass_tally_equals_the_band_by_band_tally`).
+- **Corrections.** Cropland applies the `remove` corrections of its year from the snapshot that its `-v4` recipe names, as the tiles do. Mines applies every approved correction from the snapshot that `mines-2026-10-v1.yaml` names, whatever its years, because band `any` has no year. A pixel whose centre is inside an `add` is a mine, and one inside a `remove` is not. Where both meet, `remove` wins. The mines tiles do not apply corrections yet.
+
+The mines snapshot `corrections/mines/2026-12-19/corrections.geojson` (2,653 bytes) holds the four approved `mines` corrections of 19 December 2026: two removals near Kruger, the sand mine at 35.26° E, 15.01° S, and the mine of 2026 at 24.41° E, 8.12° N (59.1 km²).
+
+### Run
+
+```bash
+.venv/bin/python -m pytest stats/test_tallies.py
+python stats/tallies.py plan                    # blocks a column, from the sprout VRTs and the Hansen listing
+python stats/tallies.py submit --pilot          # five blocks into scratch; add --approved to submit
+python stats/tallies.py pilotcheck              # the pilot against the laptop windows of the ledger sample
+python stats/tallies.py submit                  # every block; add --approved to submit
+python stats/tallies.py records                 # totals of the records written so far
+python stats/tallies.py collect                 # each column's VRT and tally.json
+python stats/tallies.py check                   # the window cells through each column's VRT
+```
+
+Each task installs `stats/requirements.txt` and `cookbook/requirements.txt` on `ghcr.io/osgeo/gdal:ubuntu-small-3.11.4`. A rerun skips a block whose record is written. The plan is 398 blocks and 5,359 column blocks in 40 tasks, on spot `n2-standard-2`, 8 at a time: `europe-west1` allows 8 external addresses.
+
+The image's numpy is 1.26.4, and the pyarrow that pip installs needs numpy 2, so `ledger.write_cover` (Parquet) does not run in this image. The tallies do not use it. Task 05 writes covers and needs another image or pinned pyarrow.
+
+### Pilot
+
+Five blocks (E030S30, E030S20, E030S10, E000N00, E020N00), 105 column blocks, one task:
+
+| Job | Code | Result |
+| --- | --- | --- |
+| `tallies-001-v1-pilot-202612190917` | 2ea09ba | failed in 2 min: `yaml` was not installed (it is in `cookbook/requirements.txt`) |
+| `tallies-001-v1-pilot-202612190925` | 97cc7d3 | 3,304 s; 105 column blocks, 219,160,724 bytes; sums 3,238 s, longest 207 s; peak 1.77 GB. Check passed. Scaled to the full plan: 48 task-hours, about $4.2–4.9, over the $4 approved, so the kind and Hansen bands moved to one pass |
+| `tallies-001-v1-pilot-202612191258` | 7286efa | 1,377 s; 105 column blocks, 219,160,730 bytes; sums 1,327 s (Hansen 990 → 196 s, oil and gas sites 354 → 48 s); peak 1.77 GB. Totals within 2e-15 of the run before; check passed (4,350,000 cells, the 2026 mine's 31 cells, the records). Scaled to the full plan: 19 task-hours, 11.8 GB, about $3.1–3.4 |
+
+The first check of the third pilot stopped on a short HTTP read of a Hansen COG that is whole in the bucket. The checks now retry reads (`GDAL_HTTP_MAX_RETRY`).
+
+### Full run
+
+`tallies-001-v1-202612191413`, code 8edcc6a: 40 tasks, 398 blocks, 5,359 column blocks, submitted 19 December 2026 at 14:15 UTC, ran 9,640 s. 38 tasks succeeded. Tasks 7 and 15 failed on their first upload (`gdal.MkdirRecursive` in the bucket: unknown error), so 245 column blocks of 16 blocks had no record. Uploads now retry.
+
+`tallies-001-v1-rerun-202612191917`, code 9f28640: task groups 7 and 15 (`submit --groups 7,15`), 1,695 s. It skipped the blocks already written and wrote the rest.
+
+| | |
+| --- | --- |
+| Blocks | 5,359 records of 5,359 column blocks, each with a COG except 20 Hansen blocks with no loss at 10% cover |
+| Bytes | 4,719,575,401 under `tallies/`: Hansen 1,950,942,870, roads 437,837,872, Buildings 309,988,903, each cropland year 175,599,082–185,730,922, the other threat columns 7,688,651–81,129,851 |
+| Time | 72,202 s summed over the blocks (20.1 hours). The tasks ran 19.78 hours in the first job (longest 36 min) and 0.94 hours in the rerun |
+| Peak memory | 2,385,866,752 bytes in any block |
+| Check | `collect` wrote every column's VRT and `tally.json` on 20 December 2026. `check`: 4,350,000 window cells through the VRTs, 0 failures; the 2026 mine's 31 cells, 0 failures |
+| Cost | About 21.5 machine-hours of spot `n2-standard-2` with start-up, about $0.75–1.05. Reading the sprouts from the `EU` bucket about $2.08 and writing 4.7 GB about $0.09. The three pilots about $0.25. About $3.2–3.5 in all, under the $4 approved. Rates as in the task 03 estimate, not a billing export. Storage about $0.11 a month at $0.023 per GB |
+
+The pilot objects and code in `gs://nature-watch-bucket/scratch/tallies/`, 220,316,791 bytes, were deleted afterwards.

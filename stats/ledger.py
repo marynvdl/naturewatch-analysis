@@ -136,6 +136,12 @@ def row_areas(row0: int, rows: int) -> np.ndarray:
 # ---- columns --------------------------------------------------------------------
 
 BandFn = Callable[[dict], np.ndarray]
+# fix(values, inside an add, inside a remove) -> values: how a column's corrections change its first input.
+FixFn = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
+# Band index of every pixel, len(bands) where no band counts it. Only for bands that are 0/1 and never overlap.
+ClassFn = Callable[[dict], np.ndarray]
+# A mines pixel an `add` correction marks. No source uses this bit (recipe `sprout.bands.sources`).
+MINE_ADDED = 128
 
 
 @dataclass(frozen=True)
@@ -145,7 +151,11 @@ class Column:
     id: str
     sources: dict  # input name -> (gs path, band index) or ("hansen", layer)
     bands: tuple  # (band name, fn(inputs) -> weight per pixel)
-    fixes_year: int | None = None  # cropland: the corrections snapshot year, when applied
+    fixes_year: int | None = None  # cropland: only the corrections for this year apply
+    corrections: str | None = None  # the recipe whose `corrections` block names the snapshot
+    fix: FixFn | None = None
+    actions: tuple = ("remove",)  # the correction actions the column can apply
+    classes: ClassFn | None = None  # the same counts as `bands`, sorted in one pass (`tally`)
 
 
 def load(name: str) -> dict:
@@ -165,13 +175,21 @@ def equal(value: int) -> BandFn:
 
 
 def crop_column(year: int) -> Column:
-    recipe = load(f"cropland-{year}-v4")
+    name = f"cropland-{year}-v4"
+    recipe = load(name)
     values = recipe["sprout"]["values"]
     crop, nodata = int(values["cropland"]), int(values["nodata"])
+    other = int(values.get("not_cropland", 0))
+
+    def clear(v, _add, remove):
+        # As the tiles: a `remove` clears cropland. Nodata stays nodata.
+        return np.where(remove & (v == crop), other, v).astype(v.dtype)
+
     return Column(
         recipe["sprout"]["id"],
         {"v": (recipe["sprout"]["path"], 1)},
         (("valid", lambda x: x["v"] != nodata), ("crops", equal(crop))),
+        fixes_year=year, corrections=name, fix=clear,
     )
 
 
@@ -193,14 +211,40 @@ def kind_column(name: str) -> Column:
     """One band per kind of the sprout's first band. Value 0 is none."""
     recipe = load(name)
     first, kinds = next(iter(recipe["sprout"]["bands"].items()))
-    bands = tuple((f"{first}_{label}", equal(int(value))) for value, label in kinds.items() if int(value) != 0)
-    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, bands)
+    named = [(int(value), label) for value, label in kinds.items() if int(value) != 0]
+    values = [value for value, _ in named]
+    bands = tuple((f"{first}_{label}", equal(value)) for value, label in named)
+    lut = np.full(256, len(values), dtype=np.int64)
+    lut[values] = np.arange(len(values))
+    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, bands, classes=lambda x: lut[x["v"]])
+
+
+def mark_any(v, add, remove):
+    """An `add` marks a pixel, a `remove` clears it, and `remove` wins where both meet."""
+    v = np.where(add & (v == 0), MINE_ADDED, v)
+    return np.where(remove, 0, v).astype(v.dtype)
 
 
 def any_column(name: str) -> Column:
-    """One band where the first band is not 0 (mines and pipelines: any source)."""
+    """One band where the first band is not 0 (mines and pipelines: any source).
+
+    With a `corrections` block in the recipe, every approved correction applies whatever its years: the band has no year.
+    """
     recipe = load(name)
-    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, (("any", lambda x: x["v"] != 0),))
+    fixes = {"corrections": name, "fix": mark_any, "actions": ("add", "remove")} if "corrections" in recipe else {}
+    return Column(recipe["sprout"]["id"], {"v": (vrt_of(recipe), 1)}, (("any", lambda x: x["v"] != 0),), **fixes)
+
+
+def column_fixes(column: Column, text: str, expected_sha256: str) -> list:
+    """The column's corrections from a snapshot's text, after its SHA-256 is checked."""
+    found = corrections.sha256(text.encode())
+    if found != expected_sha256:
+        raise SystemExit(f"{column.id}: the snapshot has SHA-256 {found}, the recipe names {expected_sha256}")
+    chosen = [item for item in corrections.parse(text) if column.fixes_year is None or column.fixes_year in item.years]
+    other = sorted({item.action for item in chosen} - set(column.actions))
+    if other:
+        raise SystemExit(f"{column.id} applies {', '.join(column.actions)} only, and the snapshot has {', '.join(other)}")
+    return chosen
 
 
 def hansen_column() -> Column:
@@ -213,7 +257,14 @@ def hansen_column() -> Column:
         return lambda x: (x["loss"] == code) & (x["cover"] >= threshold)
 
     bands = tuple((f"loss_{year}", lost(year - 2000)) for year in range(first, last + 1))
-    return Column(recipe["id"], {"loss": ("hansen", "lossyear"), "cover": ("hansen", "treecover2000")}, bands)
+    lut = np.full(256, len(bands), dtype=np.int64)
+    lut[first - 2000:last - 2000 + 1] = np.arange(len(bands))
+
+    def classes(x):
+        return np.where(x["cover"] >= threshold, lut[x["loss"]], len(bands))
+
+    return Column(recipe["id"], {"loss": ("hansen", "lossyear"), "cover": ("hansen", "treecover2000")}, bands,
+                  classes=classes)
 
 
 KIND_RECIPES = (
@@ -330,8 +381,12 @@ class Reader:
             north = ORIGIN_Y - row0 * PIXEL
             here = corrections.touching(self.fixes, (west, north - rows * PIXEL, west + cols * PIXEL, north), margin=0.0)
             if here:
-                mask = corrections.inside([item.geometry for item in here], (west, PIXEL, 0, north, 0, -PIXEL), cols, rows)
-                out["v"] = np.where(mask & (out["v"] == 1), 0, out["v"]).astype(out["v"].dtype)
+                transform = (west, PIXEL, 0, north, 0, -PIXEL)
+                masks = {}
+                for action in ("add", "remove"):
+                    shapes = [item.geometry for item in here if item.action == action]
+                    masks[action] = corrections.inside(shapes, transform, cols, rows) if shapes else np.zeros((rows, cols), bool)
+                out["v"] = self.column.fix(out["v"], masks["add"], masks["remove"])
         return out
 
 
@@ -351,12 +406,26 @@ def tally(reader: Reader, k: int) -> tuple[np.ndarray, int, int]:
         take = min(step, ncr - cr)
         values = reader.read(row0 + cr * k, col0, take * k, cols)
         areas = row_areas(row0 + cr * k, take * k)
+        if reader.column.classes is not None:
+            out[:, cr:cr + take, :] = sorted_cells(reader.column.classes(values), len(bands), areas, take, k, ncc)
+            continue
         for i, (_name, fn) in enumerate(bands):
             weight = np.asarray(fn(values), dtype=np.float64)
             # Area is constant along a row: sum each row within each cell, then weight the rows.
             per_row = weight.reshape(take * k, ncc, k).sum(axis=2) * areas[:, None]
             out[i, cr:cr + take, :] = per_row.reshape(take, k, ncc).sum(axis=1)
     return out, row0 // k, col0 // k
+
+
+def sorted_cells(classes: np.ndarray, nb: int, areas: np.ndarray, take: int, k: int, ncc: int) -> np.ndarray:
+    """Cell sums of one strip from each pixel's band index: one pass over the pixels a band counts."""
+    flat = classes.ravel()
+    hit = np.flatnonzero(flat != nb)
+    rows, cols = np.divmod(hit, classes.shape[1])
+    cell = (rows // k) * ncc + cols // k
+    weight = areas[rows]
+    sums = np.bincount(flat[hit] * (take * ncc) + cell, weights=weight, minlength=nb * take * ncc)
+    return sums.reshape(nb, take, ncc)
 
 
 def write_tally(values: np.ndarray, cell_row0: int, cell_col0: int, k: int, names, dest: Path, dtype: str) -> int:

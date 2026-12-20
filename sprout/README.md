@@ -403,6 +403,8 @@ Approved by the user on 18 December 2026 with the expected cost above. Submitted
 - result: succeeded, run duration 3,582 s (17:12 to 18:12 UTC), 48 of 48 tasks, each on its first attempt. Only 8 machines ran at a time, not 16: the region allows 8 external addresses (`IN_USE_ADDRESSES`), one a machine, and Batch logged `CODE_GCE_QUOTA_EXCEEDED` while it waited for one. The CPU quotas were not the limit. Batch deleted every machine; `gcloud compute instances list` is empty.
 - `collect` wrote `buildings-2023.vrt`, `collection.json` and `buildings-2023-v2.json` on 18 December 2026 at 20:40 UTC. The pilot objects and the code in `gs://nature-watch-bucket/scratch/sprout/buildings-2023-v2/`, 43,279,293 bytes, were deleted afterwards.
 
+Version 1 was deleted on 20 December 2026 (Stats Ledger task 04), after the tallies read version 2: 8,299,032,932 bytes.
+
 ### Global result
 
 | | |

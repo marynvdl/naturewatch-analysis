@@ -85,6 +85,11 @@ sprout:
     sources: {1: tang, 2: xu, 4: osm quarry, 8: osm mine_waste, 16: osm ash, 32: osm landfill}
     # The earliest dated `since` of the footprints covering the cell, as year - 1900; 0 where none is dated.
     since: {offset: 1900, none: 0}
+corrections:
+  # Approved `mines` corrections from the app database on 19 December 2026: 2 `add`, 2 `remove`. The Stats Ledger
+  # tallies apply them (stats/tallies.py); the tiles do not yet. The sprout is not changed. Written by tiles/corrections.py.
+  path: gs://nature-watch-bucket/corrections/mines/2026-12-19/corrections.geojson
+  sha256: 20fdd4559f041517b18da8993c863dbbb23409afeda218846ca9f7ff66c0cc49
 tiles:
   path: gs://nature-watch-tiles/mines/2026-10/v1/mines.pmtiles
   scheme: pmtiles
