@@ -301,3 +301,7 @@ It succeeded with the same results: 941 places, no issues, 87 rows each; croplan
 The columns of a place now read at once in 8 threads. Each column has its own files. On the laptop, the 30 places took 298 s instead of 582 s. The group record now gives the seconds spent on the covers and on each column (`part_seconds`).
 
 `ledger-001-pilot-count-202612201757`, code db681ba, counts the 941 places a third time into the same prefix. The second pilot's counts and covers there were deleted.
+
+It succeeded in 780 s, counting in 734 s, 2.4 times faster, with the same results: 941 places, no issues, 87 rows each; cropland 2024 matches task 03 for all 941, and the 24 checked places agree. Peak memory was 5.94 GB of the machine's 8 GB. Summed over the threads, Hansen took 331 s, each other column 58–95 s, and the covers 29 s. Hansen sets the pace: its 1° bands are about 320 MB each to read.
+
+**Scaled to the full run** by perimeter (167 times the pilot): about 34 task-hours of counting, about 38 machine-hours with start-up, and 4.5–5 hours with 8 tasks at once. That is about $1.3–1.9 of spot `n2-standard-2` at task 04's rates. Reading Hansen's bands once for each task that reaches them is about 1–1.5 times Hansen's 68 GB, $1.3–1.9 at $0.02 a GiB, and the other sprouts under the rims and the tallies under $0.3. About $2.9–4.1 in all.
