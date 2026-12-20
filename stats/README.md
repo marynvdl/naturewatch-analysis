@@ -247,3 +247,36 @@ The first check of the third pilot stopped on a short HTTP read of a Hansen COG 
 | Cost | About 21.5 machine-hours of spot `n2-standard-2` with start-up, about $0.75–1.05. Reading the sprouts from the `EU` bucket about $2.08 and writing 4.7 GB about $0.09. The three pilots about $0.25. About $3.2–3.5 in all, under the $4 approved. Rates as in the task 03 estimate, not a billing export. Storage about $0.11 a month at $0.023 per GB |
 
 The pilot objects and code in `gs://nature-watch-bucket/scratch/tallies/`, 220,316,791 bytes, were deleted afterwards.
+
+## Ledger run (Stats Ledger task 05)
+
+`run.py` counts every ledger column for the current, eligible boundaries of published places under the vertex cap, and loads them into `place_stats`, with the method `area-weighted-ledger-v1` that the app's migration `20261220110000_ledger_stats.sql` registers.
+
+- **Selection.** `select` reads the boundaries read-only through the app's Supabase CLI: current, `eligible`, on a published place, with a latest `vertex_count` finding at or under the cap of 100,000. The run's `selection` records it.
+- **Count.** Boundaries go into groups in 10° block order. For each boundary, the cells wholly inside are summed from the column VRTs of the tallies, and the rim cells are counted at full resolution. Each rim window (at most 10 × 10 cells) gets its pixel coverage from exactextract once, and every column reads its pixels under that coverage, so the result equals `ledger.ledger_count` column by column (`test_one_rim_coverage_for_every_column_equals_the_ledger_count`). A task reads the sprouts through block-sized VRTs, as `tallies.py` does, with the cropland and mines corrections. A boundary that fails, or has no polygon, is an issue in the group's record, and the rest of the group is counted.
+- **Objects.** Each group writes `counts/<group>.parquet` (boundary, column, band, km² in float64) and `groups/<group>.json` under `scratch/ledger-run/<run>/`, its covers to `covers/0.01/v1/boundaries/<run>-<group>.parquet` (boundary, version, cell row and column on the 0.01° grid, rim), and the reverse index to `covers/0.01/v1/index/<block>/<run>-<group>.parquet` (the same cells, by 10° block, sorted by cell). `collect` writes `covers/0.01/v1/covers.json`, the boundaries covered and their files. A rerun skips a group whose record is written.
+- **Load.** One Batch task reads the database URL from secret `naturewatch-facts-database-url`. It refuses unless the 21 sprouts, the 45 stats and the method are registered. In one transaction it inserts one `stat_runs` row a column, every band as a `place_stats` row by `COPY` (zeros kept, nothing derived), each issue in `stat_run_issues` for every run, and a `stat_selections` row for every stat and period. It removes the 2024 selections of the stored `crops_percent` and `valid_coverage` of the 22 October run, whose rows stay. The runs end `succeeded`, or `partial` when there are issues.
+- **Image.** The tasks run on `ghcr.io/osgeo/gdal:ubuntu-small-3.11.4` with `pyarrow==15.0.2`, the last that works with the image's numpy 1.26.
+
+### Run
+
+```bash
+.venv/bin/python -m pytest stats/test_run.py
+python stats/run.py select [--pilot]                 # read-only; the pilot takes the 941 places of 22 October
+python stats/run.py submit [--pilot] --approved      # the counts and covers
+python stats/run.py submit [--pilot] --check --approved   # 20 direct full-resolution counts and 5 per-column rim passes
+python stats/run.py records [--pilot]
+python stats/run.py pilotcheck                       # cropland 2024 against task 03, and the check places
+python stats/run.py check                            # the full run against its check places
+python stats/run.py collect                          # covers.json
+python stats/run.py submit --load --approved         # the hosted database, after the go-ahead
+```
+
+### Pilot
+
+The 941 places of the 22 October run (915 conservation areas, 23 Ramsar sites, 3 World Heritage Sites), one task, code 2344c7d, submitted 20 December 2026:
+
+- `ledger-001-pilot-count-202612201008`: the counts and covers, into `gs://nature-watch-bucket/scratch/ledger-run/ledger-001-pilot/`.
+- `ledger-001-pilot-check-202612201010`: direct counts of 20 places, smallest to Kruger, and the per-column rim pass of the 5 largest.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`.
