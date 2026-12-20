@@ -129,6 +129,26 @@ def test_a_block_reader_reads_through_block_vrts_and_stays_in_its_block(tmp_path
         reader.read(row0, block_edge - 10, 10, 20)
 
 
+def test_strip_bands_read_the_same_windows_and_keep_two_bands(tmp_path, area):
+    readers, bounds = area
+    path = readers[THREE.id].sets["v"][0].GetDescription()
+
+    def input_vrt(source, block_bounds, dest):
+        gdal.BuildVRT(str(dest), [path], outputBounds=block_bounds, xRes=PIXEL, yRes=PIXEL, srcNodata=255, VRTNodata=255)
+        return dest
+
+    reader = run.BlockReader(THREE, tmp_path, None, input_vrt, strip_rows=120)
+    row0, col0 = ledger.pixel_row(bounds[3]), ledger.pixel_col(bounds[0])
+    # Within one band, across one band edge, and across three bands.
+    for r, c, rows, cols in ((10, 20, 100, 120), (100, 400, 80, 200), (50, 0, 300, 800), (700, 700, 100, 100)):
+        got = reader.read(row0 + r, col0 + c, rows, cols)["v"]
+        want = readers[THREE.id].read(row0 + r, col0 + c, rows, cols)["v"]
+        np.testing.assert_array_equal(got, want)
+        assert len(reader.bands) <= run.STRIP_BANDS_KEPT
+    assert run.BlockReader(next(c for c in ledger.all_columns() if c.id.startswith("hansen")), tmp_path).strip_rows == 4000
+    assert run.BlockReader(THREE, tmp_path).strip_rows is None
+
+
 def test_a_block_without_a_hansen_tile_reads_as_no_loss(tmp_path):
     column = next(c for c in ledger.all_columns() if c.id.startswith("hansen"))
     reader = run.BlockReader(column, tmp_path, None, lambda *_a: None)
@@ -184,6 +204,13 @@ def test_plan_groups_take_every_boundary_once_in_block_order():
     blocks = [run.centre_block(next(r for r in rows if r["boundary_id"] == b)) for b in flat]
     assert blocks == sorted(blocks)
     assert len(groups) <= 6
+
+
+def test_plan_groups_go_north_to_south_within_a_block():
+    rows = [{"boundary_id": f"b{i}", "vertices": 10 * i, "area_km2": 1, "bbox_west": 31.0, "bbox_east": 31.5,
+             "bbox_south": -21.0 - i, "bbox_north": -20.5 - i} for i in range(8)]
+    flat = [b for g in run.plan_groups(list(reversed(rows)), 1) for b in g]
+    assert flat == [f"b{i}" for i in range(8)]
 
 
 def test_blocks_of_pixels_and_cells_name_the_south_west_corner():

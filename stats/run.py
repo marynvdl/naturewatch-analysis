@@ -70,6 +70,12 @@ PARALLEL = 8  # one external address a machine, and europe-west1 allows 8
 SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30}
 PYARROW = "pyarrow==15.0.2"  # the image's numpy is 1.26; later pyarrow wheels need numpy 2
 SHAPES_AT_ONCE = 100
+# Hansen's GeoTIFFs are strips one row high and 10 degrees wide, so any window reads whole rows. Its reads go through
+# 1 degree bands of whole rows, kept in memory, and the strips stay out of GDAL's cache.
+STRIPED_THEMES = {"hansen-gfc"}
+STRIP_ROWS = ledger.to_px(1)
+STRIP_BANDS_KEPT = 3  # about 1 GB
+GDAL_CACHE = int(2.5 * 2**30)  # the source tiles of a task's nearby places, with room for one Hansen band
 CODE_FILES = ("stats/run.py", *tallies.CODE_FILES)
 CROP_PERIOD = date(2024, 1, 1)  # the year place_crops_percent reads
 
@@ -115,6 +121,12 @@ def block_of_pixel(row: int, col: int) -> str:
     return batch.block_name(-180 + (col // BLOCK_PX) * tallies.BLOCK_DEG, 90 - (row // BLOCK_PX + 1) * tallies.BLOCK_DEG)
 
 
+def col_of_block(block: str) -> int:
+    """The first global pixel column of a 10 degree block."""
+    west, _south, _east, _north = tallies.block_bounds(block)
+    return ledger.pixel_col(west)
+
+
 def block_of_cell(row: int, col: int) -> str:
     return batch.block_name(-180 + (col // BLOCK_CELLS) * tallies.BLOCK_DEG, 90 - (row // BLOCK_CELLS + 1) * tallies.BLOCK_DEG)
 
@@ -131,8 +143,11 @@ def centre_block(b: dict) -> str:
 
 
 def plan_groups(boundaries: list[dict], count: int) -> list[list[str]]:
-    """Boundaries in 10 degree block order, then the heaviest first, cut into runs of similar weight."""
-    order = sorted(boundaries, key=lambda b: (centre_block(b), -boundary_weight(b), b["boundary_id"]))
+    """Boundaries in 10 degree block order, then north to south by degree, cut into runs of similar weight.
+
+    North to south lets a task read each 1 degree band of Hansen's strips once."""
+    order = sorted(boundaries, key=lambda b: (centre_block(b), -np.floor(float(b["bbox_north"])),
+                                              -boundary_weight(b), b["boundary_id"]))
     weights = {b["boundary_id"]: boundary_weight(b) for b in boundaries}
     return batch.groups([b["boundary_id"] for b in order], weights, min(count, len(order)))
 
@@ -225,30 +240,67 @@ def column_interior(read_cells, nbands: int, pieces) -> np.ndarray:
 class BlockReader:
     """A column's inputs through block-sized VRTs, opened once a block. A window must lie inside one 10 degree block."""
 
-    def __init__(self, column, work: Path, fixes=None, input_vrt=None):
+    def __init__(self, column, work: Path, fixes=None, input_vrt=None, strip_rows: int | None = None):
         self.column = column
         self.work = work
         self.fixes = fixes
         self.readers: dict = {}
         self.input_vrt = input_vrt or tallies.input_vrt
+        self.strip_rows = strip_rows or (STRIP_ROWS if theme_of(column.id) in STRIPED_THEMES else None)
+        self.bands: dict = {}  # (block, first row) -> {source name: rows x block width}, oldest first
+        self.files: dict = {}  # block -> {source name: block VRT}, or None where Hansen has no tile
 
-    def reader(self, block: str):
-        if block not in self.readers:
+    def files_of(self, block: str) -> dict | None:
+        if block not in self.files:
             bounds = tallies.block_bounds(block)
             files = {}
             for name, source in self.column.sources.items():
                 files[name] = self.input_vrt(source, bounds, self.work / f"{self.column.id}--{name}--{block}.vrt")
-            self.readers[block] = None if any(p is None for p in files.values()) else ledger.Reader(self.column, files, self.fixes)
+            self.files[block] = None if any(p is None for p in files.values()) else files
+        return self.files[block]
+
+    def reader(self, block: str):
+        if block not in self.readers:
+            files = self.files_of(block)
+            self.readers[block] = None if files is None else ledger.Reader(self.column, files, self.fixes)
         return self.readers[block]
 
     def read(self, row0: int, col0: int, rows: int, cols: int) -> dict:
         block = block_of_pixel(row0, col0)
         if block_of_pixel(row0 + rows - 1, col0 + cols - 1) != block:
             raise ValueError("a read crosses a 10 degree block")
-        reader = self.reader(block)
-        if reader is None:  # Hansen without a lossyear tile here: no loss
+        if self.files_of(block) is None:  # Hansen without a lossyear tile here: no loss
             return {name: np.zeros((rows, cols), dtype=np.uint8) for name in self.column.sources}
-        return reader.read(row0, col0, rows, cols)
+        if self.strip_rows is None:
+            return self.reader(block).read(row0, col0, rows, cols)
+        return self.read_strips(block, row0, col0, rows, cols)
+
+    def band(self, block: str, top: int) -> dict:
+        key = (block, top)
+        if key not in self.bands:
+            reader = self.reader(block)
+            block_row0 = (top // BLOCK_PX) * BLOCK_PX
+            rows = min(self.strip_rows, block_row0 + BLOCK_PX - top)
+            self.bands[key] = reader.read(top, col_of_block(block), rows, BLOCK_PX)
+            # Closing the files frees their strips from GDAL's cache, which then keeps the other columns' tiles.
+            # The block reopens for its next band.
+            del self.readers[block]
+            while len(self.bands) > STRIP_BANDS_KEPT:
+                del self.bands[next(iter(self.bands))]
+        return self.bands[key]
+
+    def read_strips(self, block: str, row0: int, col0: int, rows: int, cols: int) -> dict:
+        c = col0 - col_of_block(block)
+        parts: dict = {name: [] for name in self.column.sources}
+        row = row0
+        while row < row0 + rows:
+            top = row - (row - (row // BLOCK_PX) * BLOCK_PX) % self.strip_rows
+            band = self.band(block, top)
+            end = min(row0 + rows, top + len(next(iter(band.values()))))
+            for name, values in band.items():
+                parts[name].append(values[row - top:end - top, c:c + cols])
+            row = end
+        return {name: np.concatenate(p) if len(p) > 1 else p[0] for name, p in parts.items()}
 
 
 def count_boundary(shape, columns, readers: dict, cell_readers: dict):
@@ -279,6 +331,7 @@ def count_group(shapes, ids: list[str], columns, readers: dict, cells: dict):
             issues.append({"boundary_id": bid, "outcome": "failed", "reason": f"{type(error).__name__}: {error}"[:500]})
             print(f"{bid}: failed: {type(error).__name__}: {error}", flush=True)
             continue
+        cov.rim_parts = []  # the covers keep only the cells; an ecoregion's rim shapes are large
         counted[bid], covers[bid] = sums, cov
         rim_px += len(cov.rim) * K * K
         seconds = time.perf_counter() - t0
@@ -599,7 +652,7 @@ def run_task(plan: dict, work: Path) -> None:
     if os.environ.get(gcs.BATCH_ENV) != "1":
         raise SystemExit("This runs as a Batch task in europe-west1. From this computer: python stats/run.py submit ...")
     work.mkdir(parents=True, exist_ok=True)
-    gdal.SetCacheMax(1024 * 1024 * 1024)
+    gdal.SetCacheMax(GDAL_CACHE)
     gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
     gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
     {"count": run_count, "check": run_check, "load": run_load}[plan["mode"]](plan, work)
