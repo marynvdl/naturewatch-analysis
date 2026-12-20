@@ -526,11 +526,9 @@ update public.stat_runs set status = %s, finished_at = now() where id = any(%s::
 
 
 def read_counts(plan: dict, name: str, work: Path):
-    import pyarrow.parquet as pq
-
     local = work / f"counts-{name}.parquet"
     gcs.vsi_copy(gcs.gs_to_vsi(f"{run_prefix(plan)}counts/{name}.parquet"), str(local))
-    table = pq.read_table(local)
+    table = read_parquet(local)
     local.unlink()
     return table
 
@@ -797,17 +795,23 @@ def command_records(pilot: bool) -> dict:
     return summary
 
 
-def local_counts(plan: dict) -> dict:
-    """{boundary id: {column id: [band values]}} from the run's counts."""
+def read_parquet(path: Path):
+    """Read from bytes: with GDAL loaded first, pyarrow's local filesystem can refuse to register."""
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
+    return pq.read_table(pa.BufferReader(path.read_bytes()))
+
+
+def local_counts(plan: dict) -> dict:
+    """{boundary id: {column id: [band values]}} from the run's counts."""
     folder = work_dir(plan["pilot"]) / "counts"
     folder.mkdir(parents=True, exist_ok=True)
     gcs.gcloud(["storage", "cp", f"{run_prefix(plan)}counts/*.parquet", str(folder)])
     order = {c.id: [n for n, _ in c.bands] for c in ledger.all_columns()}
     out: dict = {}
     for path in sorted(folder.glob("*.parquet")):
-        t = pq.read_table(path).to_pydict()
+        t = read_parquet(path).to_pydict()
         for bid, cid, band, value in zip(t["boundary_id"], t["column"], t["band"], t["value"]):
             out.setdefault(bid, {}).setdefault(cid, [0.0] * len(order[cid]))[order[cid].index(band)] = value
     return out
@@ -853,7 +857,7 @@ def command_pilotcheck() -> None:
     summary = {"boundaries": len(counts), "rows_a_boundary": sorted(rows_each), "cropland_compared": compared,
                "cropland_failures": crop_bad, "check_failures": check_bad, "records": command_records(True)}
     (work_dir(True) / "pilotcheck.json").write_text(json.dumps(summary, indent=1) + "\n")
-    print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in summary.items() if k != "records"}, indent=1))
+    print(json.dumps({k: (len(v) if k.endswith("failures") else v) for k, v in summary.items() if k != "records"}, indent=1))
 
 
 def command_check() -> None:

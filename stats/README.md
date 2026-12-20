@@ -280,3 +280,9 @@ The 941 places of the 22 October run (915 conservation areas, 23 Ramsar sites, 3
 - `ledger-001-pilot-check-202612201010`: direct counts of 20 places, smallest to Kruger, and the per-column rim pass of the 5 largest.
 
 Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`.
+
+Both succeeded. The count job ran 1,760 s, 1,718 s of it counting; peak memory 3.66 GB. The check job ran 328 s.
+
+- **Counts.** 941 of 941 boundaries, no issues, 87 rows each (81,867). Counts 209,461 bytes, covers 231,519, index 170,110. Rim 110,552,000 pixels.
+- **`pilotcheck`.** Cropland 2024 matches task 03's corrected 0.01° counts for all 941 places. The 24 checked places (20 direct counts, 5 rim passes) agree in every column and band.
+- **Scaled to the full run.** The full selection has 50,990 boundaries with 10.54 million km of perimeter, 167 times the pilot's 62,989 km. Scaled by perimeter, the count takes about 80 task-hours, 4 times the approved estimate, and about 10 hours with 8 tasks at once. That is about $2.8–3.9 in machine time at task 04's rates. Reading the sprouts under the rims adds up to $2.1, for about $3.4–6.0 in all. That can go over the $4 approved, so the full run waits.
