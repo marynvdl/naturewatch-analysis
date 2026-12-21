@@ -321,3 +321,5 @@ The rerun ran 9,218 s and succeeded: all 27 tasks, 3,408–3,675 s for the slowe
 `ledger-001-check-202612211654`: the check places, submitted 21 December 2026 at 16:54 UTC. Status: `gcloud batch jobs describe ledger-001-check-202612211654 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-check-202612211654 --location=europe-west1 --project=nature-watch-387210`.
 
 Its east edge is stored as 180.0000000000001, so the covers cut a sliver piece past 180°. The pieces are now clipped to the world (code after acf49a0), which keeps the place's cells inside the grid. This run keeps the place as its one issue: the load writes it to `stat_run_issues` for each of the 21 runs, and `collect` leaves it out of `covers.json`, so a later run counts it.
+
+The check job ran 1,016 s and succeeded. `check`: the 25 checked places (20 direct counts, 5 rim passes) agree in every column and band, and each of the 50,989 counted boundaries has 87 rows. `collect` wrote `covers.json` with the 50,989 boundaries.
