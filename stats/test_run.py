@@ -238,3 +238,12 @@ def test_the_job_pins_pyarrow_and_runs_this_script():
     assert config["allocationPolicy"]["instances"][0]["policy"]["provisioningModel"] == "SPOT"
     for name in run.CODE_FILES:
         assert (run.ROOT / name).exists(), name
+
+
+def test_a_rerun_keeps_each_group_name(monkeypatch):
+    monkeypatch.setattr(run, "code_commit", lambda: "abc")
+    plan = {"job": "j", "groups": [["a"], ["b", "c"], ["d"]]}
+    rerun = run.rerun_plan(plan, [2, 0])
+    assert rerun["groups"] == [["d"], ["a"]] and rerun["group_names"] == ["g0002", "g0000"]
+    assert rerun["rerun_of"] == "j" and plan["groups"] == [["a"], ["b", "c"], ["d"]]
+    assert int(run.RERUN_SHAPE["memory_mib"]) > int(run.SHAPE["memory_mib"])

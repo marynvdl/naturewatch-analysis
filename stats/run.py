@@ -70,6 +70,8 @@ SUB_CELLS = 10  # a rim window is at most 10 x 10 cells (0.1 degree): it reads o
 TASKS = 64
 PARALLEL = 8  # one external address a machine, and europe-west1 allows 8
 SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30}
+# A rerun of groups that ran out of memory on 8 GB. Same count, twice the memory.
+RERUN_SHAPE = {**SHAPE, "machine": "n2-highmem-2", "memory_mib": "15000"}
 PYARROW = "pyarrow==15.0.2"  # the image's numpy is 1.26; later pyarrow wheels need numpy 2
 SHAPES_AT_ONCE = 100
 # Hansen's GeoTIFFs are strips one row high and 10 degrees wide, so any window reads whole rows. Its reads go through
@@ -501,7 +503,7 @@ def write_group(plan: dict, name: str, boundaries: dict, counted: dict, covers: 
 
 def run_count(plan: dict, work: Path) -> None:
     index = int(os.environ.get("BATCH_TASK_INDEX", "0"))
-    name = group_name(index)
+    name = plan["group_names"][index] if "group_names" in plan else group_name(index)
     record_path = f"{run_prefix(plan)}groups/{name}.json"
     if batch.read_record(record_path) is not None:
         print(f"skip {name}: already written", flush=True)
@@ -738,8 +740,8 @@ def code_commit() -> str:
     return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
 
 
-def job_config(prefix: str, tasks: int, parallel: int) -> dict:
-    config = batch.batch_job(prefix, tasks, "stats/run.py", CODE_FILES, parallel, SHAPE)
+def job_config(prefix: str, tasks: int, parallel: int, shape: dict = SHAPE) -> dict:
+    config = batch.batch_job(prefix, tasks, "stats/run.py", CODE_FILES, parallel, shape)
     install = (
         "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip\n"
         "grep -v '^pyarrow' /tmp/in/stats/requirements.txt > /tmp/requirements.txt\n"
@@ -770,9 +772,9 @@ def check_places(boundaries: list[dict], pilot: bool) -> dict:
     return {"direct": [b["boundary_id"] for b in direct], "rim_pass": [b["boundary_id"] for b in rim]}
 
 
-def submit(plan: dict, name: str, tasks: int, parallel: int, approved: bool) -> None:
+def submit(plan: dict, name: str, tasks: int, parallel: int, approved: bool, shape: dict = SHAPE) -> None:
     prefix = f"{SCRATCH}jobs/{name}/"
-    config = job_config(prefix, tasks, parallel)
+    config = job_config(prefix, tasks, parallel, shape)
     folder = work_dir(plan.get("pilot", False))
     (folder / "jobs").mkdir(parents=True, exist_ok=True)
     plan_path = folder / "jobs" / f"{name}-plan.json"
@@ -815,7 +817,13 @@ def count_plan(pilot: bool) -> dict:
     return plan
 
 
-def command_submit(pilot: bool, approved: bool, check: bool, load: bool) -> None:
+def rerun_plan(plan: dict, only: list[int]) -> dict:
+    """The count plan cut to the chosen groups. Each task keeps its group's name, so its record and files do too."""
+    return {**plan, "groups": [plan["groups"][i] for i in only], "group_names": [group_name(i) for i in only],
+            "rerun_of": plan["job"], "rerun_code": code_commit()}
+
+
+def command_submit(pilot: bool, approved: bool, check: bool, load: bool, only: list[int] | None = None) -> None:
     folder = work_dir(pilot)
     if load:
         if pilot:
@@ -837,6 +845,14 @@ def command_submit(pilot: bool, approved: bool, check: bool, load: bool) -> None
         return
     # A rerun is the same submit: a group whose record is written is skipped.
     plan = count_plan(pilot)
+    if only:
+        rerun = rerun_plan(plan, only)
+        name = f"{run_name(pilot)}-count-rerun-{datetime.now(timezone.utc):%Y%m%d%H%M}"
+        print(f"job {name}: groups {', '.join(rerun['group_names'])}, "
+              f"{sum(len(g) for g in rerun['groups']):,} boundaries, spot {RERUN_SHAPE['machine']}, "
+              f"{min(len(only), PARALLEL)} at a time, code {rerun['rerun_code'][:7]}")
+        submit(rerun, name, len(only), PARALLEL, approved, RERUN_SHAPE)
+        return
     sizes = [len(g) for g in plan["groups"]]
     print(f"job {plan['job']}: {len(sizes)} task(s), {sum(sizes):,} boundaries, spot {SHAPE['machine']}, "
           f"{min(len(sizes), PARALLEL)} at a time, code {plan['code'][:7]}")
@@ -978,6 +994,7 @@ def main() -> None:
     parser.add_argument("--approved", action="store_true")
     parser.add_argument("--check", action="store_true", help="submit: the direct counts of the check places")
     parser.add_argument("--load", action="store_true", help="submit: the rows into the hosted database")
+    parser.add_argument("--groups", help="submit: rerun only these count groups, comma separated, on more memory")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--recipe", type=Path)  # the shared bootstrap's layout; not used
@@ -985,7 +1002,8 @@ def main() -> None:
     if args.command == "select":
         command_select(args.pilot)
     elif args.command == "submit":
-        command_submit(args.pilot, args.approved, args.check, args.load)
+        only = [int(i) for i in args.groups.split(",")] if args.groups else None
+        command_submit(args.pilot, args.approved, args.check, args.load, only)
     elif args.command == "run":
         run_task(json.loads(args.plan.read_text()), args.work)
     elif args.command == "records":
