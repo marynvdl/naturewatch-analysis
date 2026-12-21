@@ -147,6 +147,18 @@ def test_the_reverse_index_names_every_boundary_on_a_cell(area):
     assert len(index) == 20 * 20
 
 
+def test_a_cover_stays_on_the_grid_at_180_and_90():
+    """A shape stored a hair past the world's edge, as the Transantarctic Mountains tundra is."""
+    k = ledger.cell_pixels(0.01)
+    shape = MultiPolygon([Polygon([(179.5, -89.5), (180.0000000000001, -89.5), (180.0000000000001, -90.0000000000001),
+                                   (179.5, -90.0000000000001)])])
+    cov = ledger.cover(shape, k)
+    cells = np.concatenate([cov.interior, cov.rim])
+    assert cells[:, 1].max() == ledger.pixel_col(180) // k - 1
+    assert cells[:, 0].max() == ledger.pixel_row(-90) // k - 1
+    assert len({(int(r), int(c)) for r, c in cells}) == len(cells) == 50 * 50
+
+
 def test_a_cover_writes_to_parquet(area, tmp_path):
     import pyarrow.parquet as pq
 

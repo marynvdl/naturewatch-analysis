@@ -467,6 +467,8 @@ def pieces(geom, bounds=None):
     if bounds is not None:
         west, south = max(west, bounds[0]), max(south, bounds[1])
         east, north = min(east, bounds[2]), min(north, bounds[3])
+    # Within the world: a shape stored a hair past 180 or 90 must not cut a piece off the grid.
+    west, south, east, north = max(west, -180), max(south, -90), min(east, 180), min(north, 90)
     for top in range(math.ceil(north), math.floor(south), -1):
         for left in range(math.floor(west), math.ceil(east)):
             cell = box(left, top - 1, left + 1, top)
