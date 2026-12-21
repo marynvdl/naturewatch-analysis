@@ -305,3 +305,11 @@ The columns of a place now read at once in 8 threads. Each column has its own fi
 It succeeded in 780 s, counting in 734 s, 2.4 times faster, with the same results: 941 places, no issues, 87 rows each; cropland 2024 matches task 03 for all 941, and the 24 checked places agree. Peak memory was 5.94 GB of the machine's 8 GB. Summed over the threads, Hansen took 331 s, each other column 58–95 s, and the covers 29 s. Hansen sets the pace: its 1° bands are about 320 MB each to read.
 
 **Scaled to the full run** by perimeter (167 times the pilot): about 34 task-hours of counting, about 38 machine-hours with start-up, and 4.5–5 hours with 8 tasks at once. That is about $1.3–1.9 of spot `n2-standard-2` at task 04's rates. Reading Hansen's bands once for each task that reaches them is about 1–1.5 times Hansen's 68 GB, $1.3–1.9 at $0.02 a GiB, and the other sprouts under the rims and the tallies under $0.3. About $2.9–4.1 in all.
+
+The user approved the full run up to $4.5 on 21 December 2026.
+
+### Full run
+
+`ledger-001-count-202612210554`, code 06f85c5: 64 tasks of 1,444–1,501 weight, 50,990 boundaries (selected 20 December 2026), 8 at a time, submitted 21 December 2026 at 05:55 UTC. Output: `gs://nature-watch-bucket/scratch/ledger-run/ledger-001/` (counts and group records) and `gs://nature-watch-bucket/covers/0.01/v1/` (covers and index). The check (`submit --check`) goes after it: the count's 8 machines use the 8 external addresses.
+
+Status: `gcloud batch jobs describe ledger-001-count-202612210554 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-count-202612210554 --location=europe-west1 --project=nature-watch-387210`. A task that fails reruns with `submit --approved`: the groups with a record are skipped.
