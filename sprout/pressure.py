@@ -19,6 +19,10 @@ water or Old-growth from Hansen's datamask, or nodata (255) where the datamask h
                                                        data/pressure-sample/; writes data/pressure-sample/results/
   python sprout/pressure.py check kruger-south ...    the window sprouts through ledger.pressure_column: tallies
                                                        and every window place against a direct count
+  python sprout/pressure.py submit --pilot [--approved]   the five tally pilot blocks, into scratch
+  python sprout/pressure.py pilotcheck                 the pilot against the laptop windows, and its records
+  python sprout/pressure.py submit [--approved]        every block
+  python sprout/pressure.py records [--pilot]          totals of the block records, with the bytes each block read
 """
 from __future__ import annotations
 
@@ -555,11 +559,236 @@ def command_check(name: str) -> dict:
     return out
 
 
+# ---- Batch --------------------------------------------------------------------------
+
+batch, gcs = tallies.batch, tallies.gcs
+SCRATCH = f"gs://nature-watch-bucket/scratch/sprout/{RECIPE['sprout']['id']}/"
+WORK = ROOT / "data" / "pressure"
+PILOT = tallies.PILOT  # the tally pilot's five blocks hold the three windows
+TASKS = 48
+PARALLEL = 8  # 16 CPUs across all regions (CPUS_ALL_REGIONS) and 8 external addresses in europe-west1
+SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30}
+GDAL_CACHE = 1536 * 2**20  # a 512-row tile row of every COG input, so a strip edge is not read twice
+CODE_FILES = (
+    "sprout/pressure.py", *tallies.CODE_FILES,
+    "cookbook/recipes/pressure-2015-2025-v1.yaml", "cookbook/recipes/dams-2026-10-v4.yaml",
+)
+
+
+def sprout_object(block: str, suffix: str, pilot: bool) -> str:
+    prefix = f"{SCRATCH}pilot/" if pilot else f"{RECIPE['sprout']['path']}blocks/"
+    return f"{prefix}{block}.{suffix}"
+
+
+def block_files(bounds, work: Path) -> dict:
+    """A block-sized VRT of every input, band 1 of each. None where Hansen has no tile."""
+    out = {}
+    for name, source in inputs().items():
+        path = tallies.input_vrt(source, bounds, work / f"{name}.vrt")
+        out[name] = None if path is None else (path, 1)
+    return out
+
+
+def bytes_read() -> int:
+    stats = json.loads(gdal.NetworkStatsGetAsSerializedJSON() or "{}")
+    return int(stats.get("methods", {}).get("GET", {}).get("downloaded_bytes", 0))
+
+
+def upload(local: Path, dest: str) -> None:
+    tallies.upload(local, dest)
+    local.unlink()
+
+
+def build_block(block: str, fixes: Fixes, pilot: bool, work: Path) -> dict:
+    started = time.perf_counter()
+    gdal.NetworkStatsReset()
+    bounds = tallies.block_bounds(block)
+    west, _south, _east, north = bounds
+    row0, col0 = ledger.pixel_row(north), ledger.pixel_col(west)
+    size = ledger.to_px(tallies.BLOCK_DEG)
+    src = Inputs(block_files(bounds, work), row0, col0, size, size)
+    raw = work / f"{block}.raw.tif"
+    built = build_area(src, fixes, raw)
+    src = None
+    sums = built["tallies"]
+    t0 = time.perf_counter()
+    cog_bytes = 0
+    if sums.any():
+        local = work / f"{block}.tif"
+        cog_bytes = to_cog(raw, local)
+        upload(local, sprout_object(block, "tif", pilot))
+    else:
+        raw.unlink()
+    cog_seconds = time.perf_counter() - t0
+    tally_bytes = 0
+    for i, year in enumerate(YEARS):
+        column = ledger.pressure_column(year)
+        values = sums[i].astype(np.float64)
+        n = 0
+        if values.any():
+            local = work / f"{column.id}-{block}.tif"
+            n = ledger.write_tally(values, row0 // K, col0 // K, K, NAMES, local, tallies.DTYPE)
+            upload(local, tallies.block_object(column.id, block, "tif", pilot))
+        tally_bytes += n
+        record = tallies.block_record(column, block, values, n, 0.0)
+        gcs.vsi_write_text(gcs.gs_to_vsi(tallies.block_object(column.id, block, "json", pilot)), json.dumps(record, indent=1) + "\n")
+    return {
+        "block": block, "bytes": cog_bytes, "tally_bytes": tally_bytes,
+        "width": size, "height": size, "transform": [west, ledger.PIXEL, 0, north, 0, -ledger.PIXEL],
+        "km2": {name: float(sums[:, j].sum(dtype=np.float64) / len(YEARS)) for j, name in enumerate(NAMES)},
+        "bytes_read": bytes_read(), "parts": {**built["seconds"], "cog": round(cog_seconds, 1)},
+        "seconds": round(time.perf_counter() - started, 1), "peak_memory_bytes": batch.peak_memory_bytes(),
+        "written": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def done(block: str, pilot: bool) -> bool:
+    if not batch.is_complete(batch.read_record(sprout_object(block, "json", pilot)), sprout_object(block, "tif", pilot)):
+        return False
+    return all(batch.is_complete(batch.read_record(tallies.block_object(f"pressure-{y}-v1", block, "json", pilot)),
+                                 tallies.block_object(f"pressure-{y}-v1", block, "tif", pilot)) for y in YEARS)
+
+
+def run_task(plan: dict, work: Path) -> None:
+    import os
+
+    if os.environ.get(gcs.BATCH_ENV) != "1":
+        raise SystemExit("This runs as a Batch task in europe-west1. From this computer: python sprout/pressure.py submit ...")
+    work.mkdir(parents=True, exist_ok=True)
+    gdal.SetCacheMax(GDAL_CACHE)
+    gdal.SetConfigOption("CPL_VSIL_NETWORK_STATS_ENABLED", "YES")
+    gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
+    gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
+    fixes = load_fixes(lambda path: gcs.vsi_read_text(gcs.gs_to_vsi(path)))
+    for block in plan["groups"][int(os.environ.get("BATCH_TASK_INDEX", "0"))]:
+        if done(block, plan["pilot"]):
+            print(f"skip {block}: already written", flush=True)
+            continue
+        record = build_block(block, fixes, plan["pilot"], work)
+        gcs.vsi_write_text(gcs.gs_to_vsi(sprout_object(block, "json", plan["pilot"])), json.dumps(record, indent=1) + "\n")
+        print(json.dumps(record), flush=True)
+
+
+def plan_blocks() -> list[str]:
+    """Every block an input reaches: the tally columns' blocks and the datamask's tiles."""
+    columns = json.loads((tallies.WORK / "columns.json").read_text())  # tallies.py plan, 19 December 2026
+    blocks = {b for names in columns.values() for b in names}
+    seed = ledger.load(RECIPE["inputs"]["hansen"])["seed"]
+    pattern = seed["path"] + seed["object"].format(layer="datamask", tile="*")
+    for line in tallies.gcloud_text(["storage", "ls", pattern]).split():
+        parts = line.rsplit("_", 2)
+        blocks.add(tallies.hansen_block(f"{parts[-2]}_{parts[-1][:4]}"))
+    return sorted(blocks)
+
+
+def make_plan(pilot: bool) -> dict:
+    code = tallies.subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
+    if pilot:
+        return {"pilot": True, "groups": [list(PILOT)], "code": code}
+    blocks = plan_blocks()
+    return {"pilot": False, "groups": batch.groups(blocks, {b: 1.0 for b in blocks}, TASKS), "code": code}
+
+
+def command_submit(pilot: bool, approved: bool) -> None:
+    plan = make_plan(pilot)
+    stamp = time.strftime("%Y%m%d%H%M", time.gmtime())
+    name = f"sprout-{RECIPE['sprout']['id']}{'-pilot' if pilot else ''}-{stamp}"
+    prefix = f"{SCRATCH}jobs/{name}/"
+    config = batch.batch_job(prefix, len(plan["groups"]), "sprout/pressure.py", CODE_FILES, PARALLEL, SHAPE)
+    install = (
+        "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip\n"
+        "python3 -m pip install -q --break-system-packages -r /tmp/in/stats/requirements.txt -r /tmp/in/cookbook/requirements.txt\n"
+    )
+    command = "python3 /tmp/in/sprout/pressure.py run --plan /tmp/in/plan.json --work /tmp/work\n"
+    container = config["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]
+    container["commands"] = ["-c", "set -eu\n" + batch.bootstrap(prefix, CODE_FILES) + install + command]
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / "plan.json").write_text(json.dumps(plan) + "\n")
+    (WORK / "recipe.json").write_text(json.dumps(RECIPE, default=str) + "\n")
+    config_path = WORK / f"{name}.json"
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
+    sizes = [len(g) for g in plan["groups"]]
+    print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, spot {SHAPE['machine']}, {min(len(sizes), PARALLEL)} at a time, "
+          f"code {plan['code'][:7]}")
+    print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
+    print(f"cancel: gcloud batch jobs delete {name} --location={gcs.REGION} --project={gcs.PROJECT}")
+    print(f"output: {SCRATCH + 'pilot/' if pilot else RECIPE['sprout']['path'] + 'blocks/'} and the pressure-<year>-v1 tallies")
+    if not approved:
+        print("not submitted: pass --approved once the cost is approved")
+        return
+    for relative in CODE_FILES:
+        gcs.upload_with_gcloud(ROOT / relative, prefix + "code/" + relative)
+    for path in (WORK / "recipe.json", WORK / "plan.json"):
+        gcs.upload_with_gcloud(path, prefix + "code/" + path.name)
+    gcs.gcloud(["batch", "jobs", "submit", name, f"--location={gcs.REGION}", f"--config={config_path}"])
+    print(f"submitted {name}", flush=True)
+
+
+def fetch_records(pilot: bool) -> dict[str, dict]:
+    prefix = f"{SCRATCH}pilot/" if pilot else f"{RECIPE['sprout']['path']}blocks/"
+    return batch.fetch_records(prefix, WORK / "records" / ("pilot" if pilot else "full"))
+
+
+def command_records(pilot: bool) -> dict:
+    records = fetch_records(pilot)
+    out = {"blocks": len(records), "with_data": sum(1 for r in records.values() if r["bytes"])}
+    for key in ("bytes", "tally_bytes", "bytes_read", "seconds"):
+        out[key] = round(sum(r[key] for r in records.values()), 1)
+    out["parts"] = {k: round(sum(r["parts"][k] for r in records.values()), 1) for k in ("read", "classify", "write", "cog")}
+    out["seconds_max"] = max((r["seconds"] for r in records.values()), default=0)
+    out["peak_memory_bytes_max"] = max((r["peak_memory_bytes"] for r in records.values()), default=0)
+    out["km2"] = {n: round(sum(r["km2"][n] for r in records.values()), 1) for n in NAMES}
+    print(json.dumps(out, indent=1))
+    return out
+
+
+def command_pilotcheck() -> dict:
+    """Each window cut from the pilot COGs and tallies against the laptop window of the sample."""
+    ledger.authorize()
+    gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
+    out = {"windows": {}}
+    for window in ledger.WINDOWS:
+        paths = [gcs.gs_to_vsi(sprout_object(b, "tif", True)) for b in PILOT]
+        ds = gdal.BuildVRT("", [p for p in paths if gdal.VSIStatL(p) is not None], outputBounds=window.bounds,
+                           xRes=ledger.PIXEL, yRes=ledger.PIXEL)
+        got = ds.ReadAsArray()
+        ds = gdal.Open(str(SAMPLE / window.name / f"{RECIPE['sprout']['id']}.tif"))
+        want = ds.ReadAsArray()
+        ds = None
+        row = {"pixels": int(want.size), "sprout_differ": int((got != want).sum()), "tally_differ": 0}
+        for year in YEARS:
+            column = ledger.pressure_column(year)
+            paths = [gcs.gs_to_vsi(tallies.block_object(column.id, b, "tif", True)) for b in PILOT]
+            cells = tallies.read_cells([p for p in paths if gdal.VSIStatL(p) is not None], window.bounds, len(NAMES))
+            ds = gdal.Open(str(SAMPLE / window.name / f"{column.id}-tally.tif"))
+            local = ds.ReadAsArray().astype(np.float64).reshape(cells.shape)
+            ds = None
+            row["tally_differ"] += int((~np.vectorize(ledger.agrees)(cells, local)).sum())
+        out["windows"][window.name] = row
+        print(window.name, json.dumps(row), flush=True)
+    out["records"] = command_records(True)
+    (WORK / "pilotcheck.json").write_text(json.dumps(out, indent=1) + "\n")
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("window", "check"))
-    parser.add_argument("names", nargs="+")
+    parser.add_argument("command", choices=("window", "check", "submit", "run", "records", "pilotcheck"))
+    parser.add_argument("names", nargs="*")
+    parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
+    parser.add_argument("--recipe", type=Path)  # passed by the shared job layout; the recipe is read from cookbook/
     args = parser.parse_args()
+    if args.command == "submit":
+        return command_submit(args.pilot, args.approved)
+    if args.command == "run":
+        return run_task(json.loads(args.plan.read_text()), args.work)
+    if args.command == "records":
+        return command_records(args.pilot) and None
+    if args.command == "pilotcheck":
+        return command_pilotcheck() and None
     for name in args.names:
         if args.command == "window":
             result = command_window(name)
