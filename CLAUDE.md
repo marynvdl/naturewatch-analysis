@@ -27,6 +27,10 @@ Keeping compute, storage, and egress costs low is critical.
 - Never run heavy analytical processing on this laptop. Test scripts on a tightly cropped sample area first.
 - Keep memory use low, minimise database writes, and partition jobs when preparing to scale to 10,000+ polygons.
 - Before a transfer, a Batch job, an Earth Engine export, or any cloud provisioning, write the expected cost and get explicit approval.
+- Price a full run from its pilot's measured bytes and machine-hours, not from dataset sizes. Read the pilot's bytes from the bucket's `sent_bytes_count` in Cloud Monitoring, and show the scaling sum in the estimate. Reading `nature-watch-bucket` from a VM costs $0.02 a GiB.
+- Give every new Batch job a `maxRunDuration` of about twice the pilot's measured task time, so a runaway job stops itself.
+- After a run, put its measured bytes read, machine-hours, and cost beside the approved estimate in the step's README. If a run is heading past 1.5 times the approved cost, cancel it and ask before going on.
+- The spending cap is in [`ops/spending-cap/README.md`](ops/spending-cap/README.md). Do not raise its amounts or the quotas without the user's approval.
 - Inspect workflow triggers before pushing, so a commit does not start a billable remote job.
 - Record bytes stored, wall time, and peak memory in the step's README when a run completes.
 
