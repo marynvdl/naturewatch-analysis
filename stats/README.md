@@ -331,3 +331,16 @@ The load ran 2,608 s and succeeded: 4,436,043 rows in 21 `partial` runs, the one
 Then the places list timed out on both Fly apps. `place_crops_percent` read the 2024 percent of 51,000 places through `place_stats_selected`: the load writes a place's 87 rows together, so one stat's rows lie on about 52,000 pages, read twice a call (69 s; the anonymous role stops at 3 s). On 22 December 2026 the 2024 cropland selections went back to `cropland-2024-v1` (941 places), which restored the list. The app migration `20261223100000_crops_percent_materialized.sql` makes `place_crops_percent` a materialized view, and the load now calls `refresh_place_crops_percent()` after it sets the selections.
 
 Selecting the ledger again showed the profile's read timing out too: filtered by place, `place_stats_preferred` still worked out every place's 2024 cropland. The selections went back once more, and `20261223110000_stats_by_place.sql` keys the latest value by place and adds an index by place. On 22 December 2026 the ledger was selected for 2024 cropland again and `place_crops_percent` refreshed (about 72 s, 50,989 places). As `anon`, warm: the list's `place_window` 0.7–1.2 s, `place_window_count` 0.16 s, `place_rank` 0.75 s, `place_filter_stats` 0.9–1.1 s, `place_extent` 1.2 s, the view 8 ms, and the profile's cropland read under 4 ms. The first `place_window` call after the refresh went past the 3 s limit: the refresh reads about 800 MB and pushes the list's tables out of the cache.
+
+### Cost of the run
+
+| | |
+| --- | --- |
+| Machines | First count job at most 20.1 machine-hours of spot `n2-standard-2` (8 machines, 9,057 s), $0.70–0.98. Rerun about 18.6 machine-hours of spot `n2-highmem-2` (60,430 task-seconds plus start-up), $0.87–1.23. Check and load about 1 machine-hour, under $0.05. The three pilots and their checks about 2 machine-hours, about $0.10. About $1.7–2.4 |
+| Reads | 1,477 GiB sent by `nature-watch-bucket` on 20–21 December 2026, by the bucket's `network/sent_bytes_count` in Cloud Monitoring: 26 GiB on 20 December (the pilots), 1,451 GiB on 21 December (the count, the rerun, the check and the load, hour by hour with the jobs). At $0.02 a GiB, about $29.5 |
+| In all | About $31, against the $4–4.5 approved. Rates as in the task 03 estimate, not a billing export: the billing console for 20–21 December gives the real figure |
+| Storage | Covers 52 MB, index 34 MB, `covers.json`: under $0.01 a month. The database grew from 4,381 MB to 6,300 MB |
+
+**Why the reads were 15–20 times the estimate.** Each task reads Hansen in 1° bands of whole rows, about 320 MB each, and keeps 3 bands. Its places run north to south inside a block, but a large place reaches back to bands already dropped, and the failed tasks of the first job read again in the rerun. The estimate scaled Hansen's 68 GB, not what the pilot read: the pilots read about 8.7 GiB each, and scaled by perimeter (167 times) that is about 1,450 GiB, what the run read. A later run measures the pilot's bytes read before it is priced.
+
+The pilot's scratch objects under `scratch/ledger-run/ledger-001-pilot/` were deleted on 22 December 2026. The full run's counts and group records stay under `scratch/ledger-run/ledger-001/`.
