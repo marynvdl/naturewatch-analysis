@@ -441,3 +441,69 @@ Read through the published v2 VRT on 18 December 2026 with `python sprout/buildi
 - The TEMPO boxes are v1's to the fourth decimal.
 - The Google settlement boxes lose 0.2–1.7% of v1's built area, the faint cells below the floor at their edges. Task 03b found that a floor of 0.012 keeps 97–99% of real built area in these boxes.
 - in-salah-south, empty desert, goes from 0.0001 km² to 0.
+
+## pressure 2015-2025 v1
+
+Stats Ledger task 07. The recipe is [`cookbook/recipes/pressure-2015-2025-v1.yaml`](../cookbook/recipes/pressure-2015-2025-v1.yaml) and the code `pressure.py`. Each pixel gets one class a year, 2015–2025: the first pressure present in the order built, mines, oil and gas sites, power sites, dams and reservoirs, roads, railways, power lines, pipelines, water works, cropland, tree loss since 2001. A pixel with none is water or Old-growth by Hansen's `datamask`, or nodata (255) where the datamask has no data. A pressure keeps its class on water or nodata, such as a platform offshore.
+
+- **Years.** A snapshot counts in every year. Mines, oil and gas sites, dams and pipelines count from their sprout's `since` year, and every year when undated. Cropland 2025 is the 2024 sprout. Tree loss in year Y is `lossyear` 1 to Y − 2000 where `treecover2000` is at least 10%. The recipe's `data_year` says where a year is carried.
+- **Built** is a building share of at least 0.2 (raw value 50 of 250).
+- **Corrections.** Cropland applies its year's `remove` corrections, as the tallies do. Mines applies each approved correction in the years it names: the mine added for 2026 does not count before 2026.
+- **Dams v4.** `dams/sprout.py` keeps v3's `kind` and adds `since` ([`dams-2026-10-v4.yaml`](../cookbook/recipes/dams-2026-10-v4.yaml)). It burns the record shapes of the block and its neighbours, each with its dam's year from `index.parquet`, with v3's rule. A cell keeps the earliest dated year. Records blocks are named by their south-west corner (`30S_030E` is 30–20° S). 3,125 dams are dated before 1901 and stored as 1.
+- **Objects.** One 11-band uint8 COG per 10° block (band 1 is 2015), and in the same pass one ledger column a year, `pressure-<year>-v1`, with one float32 band a class at 0.01°, as `stats/tallies.py` writes them. `ledger.pressure_column(year)` reads the sprout's band for the year, so `run.py` can count it.
+
+### Sample, 22 December 2026
+
+On the laptop, over the three windows of the ledger sample (59,880 km²). The inputs are the task 03 copies, plus the `since` bands of mines, oil and gas sites and pipelines, dams v4 built from the records, and the datamask read from the publisher's bucket (27 MB read).
+
+```bash
+.venv/bin/python -m pytest sprout/test_pressure.py
+python dams/sprout.py window kruger-south selous-nyerere niger-delta
+python sprout/pressure.py window kruger-south selous-nyerere niger-delta
+python sprout/pressure.py check kruger-south selous-nyerere niger-delta
+```
+
+| Check | Result |
+| --- | --- |
+| Dams v4 `kind` against v3 | equal in all three windows; no dated shape burns outside v3's cells |
+| Classes against a pixel-by-pixel reference of the order | 726,000 pixel-years at random, 0 differ |
+| Classes sum to the datamask's valid area, every year | yes, in every window; pressure on datamask nodata 0 km² |
+| A class larger than its layer that year | none |
+| A dated pixel counted before its year | none |
+| Overlaps in 2024 (roads + cropland, built + roads, cropland + tree loss and four more) | every pixel takes the earlier class |
+| Tallies against the sprout read back through `ledger.pressure_column` | equal |
+| Each of the 48 window places, every year and class, ledger against a direct full-resolution count | 0 failures, worst 1.6e-5 km² |
+
+What the windows show, in km²:
+
+| Window | Year | Old-growth | Built | Roads | Dams | Cropland | Tree loss | Water |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `kruger-south` | 2015 | 9,250.1 | 121.1 | 629.0 | 49.2 | 557.0 | 456.0 | 10.3 |
+| `kruger-south` | 2025 | 9,028.1 | 121.1 | 629.0 | 49.2 | 531.0 | 704.0 | 10.2 |
+| `selous-nyerere` | 2015 | 35,278.6 | 5.1 | 103.4 | 2.7 | 96.0 | 911.2 | 80.2 |
+| `selous-nyerere` | 2025 | 33,797.8 | 5.1 | 103.4 | 781.9 | 311.7 | 1,428.5 | 48.8 |
+| `niger-delta` | 2015 | 10,646.5 | 242.3 | 354.3 | 0 | 7.6 | 355.7 | 552.7 |
+| `niger-delta` | 2025 | 9,804.0 | 242.3 | 354.3 | 0 | 14.7 | 1,191.0 | 552.4 |
+
+The Julius Nyerere reservoir turns 779 km² into dams in 2022, its year in the records, 31 km² of it river water before. The niger-delta pipelines and sites with years switch on from 2015 to 2025.
+
+- **Time.** The build alone took 6.9 s for `selous-nyerere` (read 0.8 s, classes and tallies 4.3 s, write 1.0 s, COG 0.6 s), about 1.9 × 10⁻⁴ s a km². Most pixels hold no layer that changes by year and are classed once. The tally counts pixels per row, cell and class, then weights by the row's area.
+- **Memory.** 1.5 GB at most, with the checks, for 640-row strips 1° wide.
+- **Sizes.** The sprout is about 166 bytes a km² of these windows (9.9 MB for 59,880 km²), and the 11 tally columns about 168 (10.1 MB). The inputs were 47.6 MB.
+- **Rows.** Of the 7,392 class figures of the 48 window places (14 classes, 11 years), 3,356 (45%) are not 0, about 6.4 a place and year: from 2 for a small reserve to 14 for the Niger Delta swamp forests.
+
+### Expected cost, written 22 December 2026 before any run
+
+Rates as in the [ledger estimate](../stats/README.md#expected-global-cost): spot `n2-standard-2` at $0.049 a machine-hour with disk and address, a Batch vCPU half as fast as the laptop, and $0.02 a GiB to read or write `nature-watch-bucket` from `europe-west1`. Task 05 showed that reads decide the bill, so each full run is priced again from its pilot's measured bytes read.
+
+| Step | Estimate |
+| --- | --- |
+| Datamask copy | 504 tiles, 8,382,109,151 bytes (7.81 GiB), server-side as in task 02; the publisher pays the transfer (requester-pays off). About $0.16 of replication, $0.20 a month |
+| Dams v4 | Reads v3 (575 MB) and the record shapes once; under one machine-hour. Under $0.05, and about $0.02 a month |
+| Build and tallies | 536 blocks (504 with a datamask tile, 32 more that another input reaches), 482 million km², about 150 million of it land. Reads every input once, about 119 GB (111 GiB): Hansen 75.9 GB with the datamask, cropland 25 GB, Buildings 7.7 GB, the other sprouts 10.8 GB, $2.2. Compute about 10 laptop-hours, 20–25 machine-hours, $1.0–1.2. Writes 15–25 GB of sprout and 15–35 GB of tallies, $0.6–1.2. **About $3.8–4.6**, plus the five-block pilot, about $0.15 |
+| Storage | Sprout and tallies 30–60 GB, about $0.7–1.4 a month |
+| Count | `run.py` on the 50,989 boundaries for the 11 columns, the covers worked out again and not written. Task 05's columns other than Hansen took 58–95 s each over the pilot, so 11 columns are about 45% of its count: 10–12 machine-hours, $0.5–0.6. Reads of the sprout under the rims and the tallies under the interiors, about 10–40 GiB, $0.2–0.8. **About $0.7–1.4**, plus the 941-place pilot, about $0.1 |
+| Load | Under one machine-hour, under $0.05 |
+| Database | 7.85 million class figures, of which about 45–65% are not 0: 3.5–5.1 million `place_stats` rows at task 05's 480 bytes a row with indexes, 1.7–2.5 GB. The database goes from 6.3 GB to 8.0–8.8 GB of its 16 GB |
+
+**In all about $4.8–6.4 once, and $0.9–1.6 a month of storage.**
