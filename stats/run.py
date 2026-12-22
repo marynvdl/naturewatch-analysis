@@ -668,6 +668,8 @@ def run_load(plan: dict, work: Path) -> None:
                     conn.execute(SELECT_SQL, (stat, period_of(year, periods[column.id])[0], column.id, METHOD_ID))
             conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
             conn.execute(FINISH_SQL, ("partial" if issues else "succeeded", list(runs.values())))
+            # The list reads a materialized copy of the 2024 cropland percent.
+            conn.execute("select public.refresh_place_crops_percent()")
         stored = conn.execute("select count(*) as n from public.place_stats where stat_run_id = any(%s::uuid[])",
                               (list(runs.values()),)).fetchone()["n"]
     print(json.dumps({"runs": runs, "rows": written, "stored": stored, "issues": len(issues),
