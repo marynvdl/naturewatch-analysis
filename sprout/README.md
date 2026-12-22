@@ -521,3 +521,23 @@ python dams/sprout.py collect
 ```
 
 It ran 2,354 s and succeeded. 289 blocks, 1,072,747,436 bytes in `gs://nature-watch-bucket/sprouts/dams/2026-10/v4/` with `dams-2026-10.vrt`. 138,749 dated shapes; 540,526,976 of the 669,757,773 dam and reservoir cells are dated (81%), 9,960,235 of them after 2015. No dated shape burned outside v3's cells. Through the VRTs, `kind` equals v3 and the whole of v4 equals the laptop windows. 16,383 block-seconds (57 s a block, at most 71 s), peak memory 6.5 GB: each block burns its shapes onto two whole-block grids. About 5.2 machine-hours with start-up, about $0.25, over the "under $0.05" estimated: the estimate left out reading and writing 40,000 × 40,000 cells a block.
+
+**Pilot.** `sprout-pressure-2015-2025-v1-pilot-202612221457`, code 265f184, one task on spot `n2-standard-2`, the five blocks of the tally pilot (E030S30, E030S20, E030S10, E000N00, E020N00), into `gs://nature-watch-bucket/scratch/sprout/pressure-2015-2025-v1/pilot/` and `scratch/tallies/pilot/pressure-<year>-v1/`. It ran 2,902 s and succeeded.
+
+| | |
+| --- | --- |
+| Check (`pilotcheck`) | the three windows cut from the pilot COGs equal the laptop sprouts in all 880,000,000 pixel-years, and every tally cell agrees |
+| Time | 2,856 block-seconds, 571 a block, at most 659: read 597, classes and tallies 1,388, write 270, COG 496 |
+| Read | 5,068,053,979 bytes from the bucket, about 1 GB a block |
+| Written | sprout 933,537,166 bytes, tallies 622,277,989 |
+| Peak memory | 6,853,734,400 bytes of the 7,000 MiB task |
+| Ground | 4.71 million km² counted: Old-growth 3.59 million, cropland 489,000, water 356,000, tree loss 165,000, roads 80,000, built 16,600, dams 9,500 |
+| Cost | about 0.8 machine-hours, 5.1 GB read and 1.6 GB written: about $0.15 |
+
+**Scaled to the full build.** The pilot's blocks are dense: they hold 4.71 of the roughly 160 million km² that the datamask counts, so the full build is about 34 times the pilot, plus the ocean blocks.
+
+- Time: about 27 task-hours over the ground, and up to 15 more for the ocean and sparse blocks that only read and write nodata. That is 30–45 machine-hours with start-up, about $1.5–2.2.
+- Read: 34 times the pilot is more than every input once (119 GB), so the read is bounded by that, 100–111 GiB, about $2.0–2.2. Each block reads its inputs once.
+- Written: about 53 GB, $1.0; storage about $1.2 a month.
+- Memory: the pilot came within 0.5 GB of the task's limit. The full run halves the strip (8 cells, 320 rows), which keeps the machine at `n2-standard-2`.
+- **About $4.5–5.4**, against the $5 the full build was gated on.
