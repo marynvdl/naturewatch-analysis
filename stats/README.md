@@ -247,3 +247,100 @@ The first check of the third pilot stopped on a short HTTP read of a Hansen COG 
 | Cost | About 21.5 machine-hours of spot `n2-standard-2` with start-up, about $0.75–1.05. Reading the sprouts from the `EU` bucket about $2.08 and writing 4.7 GB about $0.09. The three pilots about $0.25. About $3.2–3.5 in all, under the $4 approved. Rates as in the task 03 estimate, not a billing export. Storage about $0.11 a month at $0.023 per GB |
 
 The pilot objects and code in `gs://nature-watch-bucket/scratch/tallies/`, 220,316,791 bytes, were deleted afterwards.
+
+## Ledger run (Stats Ledger task 05)
+
+`run.py` counts every ledger column for the current, eligible boundaries of published places under the vertex cap, and loads them into `place_stats`, with the method `area-weighted-ledger-v1` that the app's migration `20261220110000_ledger_stats.sql` registers.
+
+- **Selection.** `select` reads the boundaries read-only through the app's Supabase CLI: current, `eligible`, on a published place, with a latest `vertex_count` finding at or under the cap of 100,000. The run's `selection` records it.
+- **Count.** Boundaries go into groups in 10° block order. For each boundary, the cells wholly inside are summed from the column VRTs of the tallies, and the rim cells are counted at full resolution. Each rim window (at most 10 × 10 cells) gets its pixel coverage from exactextract once, and every column reads its pixels under that coverage, so the result equals `ledger.ledger_count` column by column (`test_one_rim_coverage_for_every_column_equals_the_ledger_count`). A task reads the sprouts through block-sized VRTs, as `tallies.py` does, with the cropland and mines corrections. A boundary that fails, or has no polygon, is an issue in the group's record, and the rest of the group is counted.
+- **Objects.** Each group writes `counts/<group>.parquet` (boundary, column, band, km² in float64) and `groups/<group>.json` under `scratch/ledger-run/<run>/`, its covers to `covers/0.01/v1/boundaries/<run>-<group>.parquet` (boundary, version, cell row and column on the 0.01° grid, rim), and the reverse index to `covers/0.01/v1/index/<block>/<run>-<group>.parquet` (the same cells, by 10° block, sorted by cell). `collect` writes `covers/0.01/v1/covers.json`, the boundaries covered and their files. A rerun skips a group whose record is written.
+- **Load.** One Batch task reads the database URL from secret `naturewatch-facts-database-url`. It refuses unless the 21 sprouts, the 45 stats and the method are registered. In one transaction it inserts one `stat_runs` row a column, every band as a `place_stats` row by `COPY` (zeros kept, nothing derived), each issue in `stat_run_issues` for every run, and a `stat_selections` row for every stat and period. It removes the 2024 selections of the stored `crops_percent` and `valid_coverage` of the 22 October run, whose rows stay. The runs end `succeeded`, or `partial` when there are issues.
+- **Image.** The tasks run on `ghcr.io/osgeo/gdal:ubuntu-small-3.11.4` with `pyarrow==15.0.2`, the last that works with the image's numpy 1.26.
+
+### Run
+
+```bash
+.venv/bin/python -m pytest stats/test_run.py
+python stats/run.py select [--pilot]                 # read-only; the pilot takes the 941 places of 22 October
+python stats/run.py submit [--pilot] --approved      # the counts and covers
+python stats/run.py submit [--pilot] --check --approved   # 20 direct full-resolution counts and 5 per-column rim passes
+python stats/run.py records [--pilot]
+python stats/run.py pilotcheck                       # cropland 2024 against task 03, and the check places
+python stats/run.py check                            # the full run against its check places
+python stats/run.py collect                          # covers.json
+python stats/run.py submit --load --approved         # the hosted database, after the go-ahead
+```
+
+### Pilot
+
+The 941 places of the 22 October run (915 conservation areas, 23 Ramsar sites, 3 World Heritage Sites), one task, code 2344c7d, submitted 20 December 2026:
+
+- `ledger-001-pilot-count-202612201008`: the counts and covers, into `gs://nature-watch-bucket/scratch/ledger-run/ledger-001-pilot/`.
+- `ledger-001-pilot-check-202612201010`: direct counts of 20 places, smallest to Kruger, and the per-column rim pass of the 5 largest.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`.
+
+Both succeeded. The count job ran 1,760 s, 1,718 s of it counting; peak memory 3.66 GB. The check job ran 328 s.
+
+- **Counts.** 941 of 941 boundaries, no issues, 87 rows each (81,867). Counts 209,461 bytes, covers 231,519, index 170,110. Rim 110,552,000 pixels.
+- **`pilotcheck`.** Cropland 2024 matches task 03's corrected 0.01° counts for all 941 places. The 24 checked places (20 direct counts, 5 rim passes) agree in every column and band.
+- **Scaled to the full run.** The full selection has 50,990 boundaries with 10.54 million km of perimeter, 167 times the pilot's 62,989 km. Scaled by perimeter, the count takes about 80 task-hours, 4 times the approved estimate, and about 10 hours with 8 tasks at once. That is about $2.8–3.9 in machine time at task 04's rates. Reading the sprouts under the rims adds up to $2.1, for about $3.4–6.0 in all. That can go over the $4 approved, so the full run waits.
+
+**Profile.** On the laptop, 30 of the pilot places took 494 s, and 338 s a second time with every read already fetched. Nearly all of it was reading the sprouts under the rims; the covers and exactextract took under a second. Two causes:
+
+- Hansen's GeoTIFFs are strips one row high and 10° wide. Every rim window read its rows whole, about 32 MB for 400 × 400 pixels. Hansen now reads 1° bands of whole rows once, keeps 3 bands in memory, and closes its files, which frees their strips from GDAL's cache.
+- With the strips in it, the 1 GB GDAL cache dropped the other columns' tiles before nearby places read them again. The cache is now 2.5 GB. With both changes the second pass of the 30 places read the other 20 columns in 0.1 s.
+
+The places in a block now go north to south, so a task reads each Hansen band once, and a counted place keeps only its cells, not its rim shapes.
+
+`ledger-001-pilot-count-202612201646`, code e7a2f77, counts the 941 places again into the same prefix. The first pilot's counts and covers there were deleted, and its check results were kept.
+
+It succeeded with the same results: 941 places, no issues, 87 rows each; cropland 2024 matches task 03 for all 941, and the 24 checked places agree. But it counted in 1,744 s, no faster, with peak memory 4.46 GB. On Batch, in the bucket's region, reading again is cheap, so the strips and the cache were not what held it back. About 120,000 small reads, one after another, each wait about 14 ms on the bucket.
+
+The columns of a place now read at once in 8 threads. Each column has its own files. On the laptop, the 30 places took 298 s instead of 582 s. The group record now gives the seconds spent on the covers and on each column (`part_seconds`).
+
+`ledger-001-pilot-count-202612201757`, code db681ba, counts the 941 places a third time into the same prefix. The second pilot's counts and covers there were deleted.
+
+It succeeded in 780 s, counting in 734 s, 2.4 times faster, with the same results: 941 places, no issues, 87 rows each; cropland 2024 matches task 03 for all 941, and the 24 checked places agree. Peak memory was 5.94 GB of the machine's 8 GB. Summed over the threads, Hansen took 331 s, each other column 58–95 s, and the covers 29 s. Hansen sets the pace: its 1° bands are about 320 MB each to read.
+
+**Scaled to the full run** by perimeter (167 times the pilot): about 34 task-hours of counting, about 38 machine-hours with start-up, and 4.5–5 hours with 8 tasks at once. That is about $1.3–1.9 of spot `n2-standard-2` at task 04's rates. Reading Hansen's bands once for each task that reaches them is about 1–1.5 times Hansen's 68 GB, $1.3–1.9 at $0.02 a GiB, and the other sprouts under the rims and the tallies under $0.3. About $2.9–4.1 in all.
+
+The user approved the full run up to $4.5 on 21 December 2026.
+
+### Full run
+
+`ledger-001-count-202612210554`, code 06f85c5: 64 tasks of 1,444–1,501 weight, 50,990 boundaries (selected 20 December 2026), 8 at a time, submitted 21 December 2026 at 05:55 UTC. Output: `gs://nature-watch-bucket/scratch/ledger-run/ledger-001/` (counts and group records) and `gs://nature-watch-bucket/covers/0.01/v1/` (covers and index). The check (`submit --check`) goes after it: the count's 8 machines use the 8 external addresses.
+
+Status: `gcloud batch jobs describe ledger-001-count-202612210554 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-count-202612210554 --location=europe-west1 --project=nature-watch-387210`. The job ran 9,057 s and failed: 37 tasks succeeded and 27 failed. Eleven were killed for memory (exit 137), and 16 stopped reporting to Batch (50002), as a machine out of memory does. The 37 groups counted 23,278 boundaries with no issues, in 189–2,235 s each (median 616 s), and peaked at 4.65–7.35 GB of the 8 GB.
+
+`ledger-001-count-rerun-202612211351`, code acf49a0 (the count unchanged): the 27 groups, 27,712 boundaries, on spot `n2-highmem-2` (16 GB), 8 at a time, under their own group names. Status: `gcloud batch jobs describe ledger-001-count-rerun-202612211351 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-count-rerun-202612211351 --location=europe-west1 --project=nature-watch-387210`. A later rerun: `submit --groups 3,7 --approved`; a group with a record is skipped.
+
+The rerun ran 9,218 s and succeeded: all 27 tasks, 3,408–3,675 s for the slowest, 60,430 task-seconds in all, peaking at up to 14.87 GB of the 16 GB. With it, `records` gives 64 of 64 groups, 50,989 of 50,990 boundaries counted, 4,436,043 rows, 88,535 task-seconds. Counts 15.3 MB, covers 52.1 MB, index 34.4 MB; rim 22.4 billion pixels. One issue: the Transantarctic Mountains tundra ecoregion reaches 180° E exactly, and its covers asked for block `E180S90`, one past the grid's east edge.
+
+`ledger-001-check-202612211654`: the check places, submitted 21 December 2026 at 16:54 UTC. Status: `gcloud batch jobs describe ledger-001-check-202612211654 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-check-202612211654 --location=europe-west1 --project=nature-watch-387210`.
+
+Its east edge is stored as 180.0000000000001, so the covers cut a sliver piece past 180°. The pieces are now clipped to the world (code after acf49a0), which keeps the place's cells inside the grid. This run keeps the place as its one issue: the load writes it to `stat_run_issues` for each of the 21 runs, and `collect` leaves it out of `covers.json`, so a later run counts it.
+
+The check job ran 1,016 s and succeeded. `check`: the 25 checked places (20 direct counts, 5 rim passes) agree in every column and band, and each of the 50,989 counted boundaries has 87 rows. `collect` wrote `covers.json` with the 50,989 boundaries.
+
+**Load.** The app migration `20261220110000_ledger_stats.sql` was applied to the hosted database on 21 December 2026, at the user's go. `ledger-001-load-202612211740` loads the rows, submitted 21 December 2026 at 17:40 UTC. Status: `gcloud batch jobs describe ledger-001-load-202612211740 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete ledger-001-load-202612211740 --location=europe-west1 --project=nature-watch-387210`; the load is one transaction, so a cancelled load leaves nothing.
+
+The load ran 2,608 s and succeeded: 4,436,043 rows in 21 `partial` runs, the one issue in each, 87 selections. `place_stats` is 823 MB of rows and 1,300 MB of indexes; the database grew from 4,381 MB to 6,300 MB of its 16 GB.
+
+Then the places list timed out on both Fly apps. `place_crops_percent` read the 2024 percent of 51,000 places through `place_stats_selected`: the load writes a place's 87 rows together, so one stat's rows lie on about 52,000 pages, read twice a call (69 s; the anonymous role stops at 3 s). On 22 December 2026 the 2024 cropland selections went back to `cropland-2024-v1` (941 places), which restored the list. The app migration `20261223100000_crops_percent_materialized.sql` makes `place_crops_percent` a materialized view, and the load now calls `refresh_place_crops_percent()` after it sets the selections.
+
+Selecting the ledger again showed the profile's read timing out too: filtered by place, `place_stats_preferred` still worked out every place's 2024 cropland. The selections went back once more, and `20261223110000_stats_by_place.sql` keys the latest value by place and adds an index by place. On 22 December 2026 the ledger was selected for 2024 cropland again and `place_crops_percent` refreshed (about 72 s, 50,989 places). As `anon`, warm: the list's `place_window` 0.7–1.2 s, `place_window_count` 0.16 s, `place_rank` 0.75 s, `place_filter_stats` 0.9–1.1 s, `place_extent` 1.2 s, the view 8 ms, and the profile's cropland read under 4 ms. The first `place_window` call after the refresh went past the 3 s limit: the refresh reads about 800 MB and pushes the list's tables out of the cache.
+
+### Cost of the run
+
+| | |
+| --- | --- |
+| Machines | First count job at most 20.1 machine-hours of spot `n2-standard-2` (8 machines, 9,057 s), $0.70–0.98. Rerun about 18.6 machine-hours of spot `n2-highmem-2` (60,430 task-seconds plus start-up), $0.87–1.23. Check and load about 1 machine-hour, under $0.05. The three pilots and their checks about 2 machine-hours, about $0.10. About $1.7–2.4 |
+| Reads | 1,477 GiB sent by `nature-watch-bucket` on 20–21 December 2026, by the bucket's `network/sent_bytes_count` in Cloud Monitoring: 26 GiB on 20 December (the pilots), 1,451 GiB on 21 December (the count, the rerun, the check and the load, hour by hour with the jobs). At $0.02 a GiB, about $29.5 |
+| In all | About $31, against the $4–4.5 approved. Rates as in the task 03 estimate, not a billing export: the billing console for 20–21 December gives the real figure |
+| Storage | Covers 52 MB, index 34 MB, `covers.json`: under $0.01 a month. The database grew from 4,381 MB to 6,300 MB |
+
+**Why the reads were 15–20 times the estimate.** Each task reads Hansen in 1° bands of whole rows, about 320 MB each, and keeps 3 bands. Its places run north to south inside a block, but a large place reaches back to bands already dropped, and the failed tasks of the first job read again in the rerun. The estimate scaled Hansen's 68 GB, not what the pilot read: the pilots read about 8.7 GiB each, and scaled by perimeter (167 times) that is about 1,450 GiB, what the run read. A later run measures the pilot's bytes read before it is priced.
+
+The pilot's scratch objects under `scratch/ledger-run/ledger-001-pilot/` were deleted on 22 December 2026. The full run's counts and group records stay under `scratch/ledger-run/ledger-001/`.
