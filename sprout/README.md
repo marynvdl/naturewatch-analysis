@@ -550,3 +550,7 @@ It ran 2,354 s and succeeded. 289 blocks, 1,072,747,436 bytes in `gs://nature-wa
   - Output: `gs://nature-watch-bucket/sprouts/pressure/2015-2025/v1/blocks/` and `tallies/pressure-<year>-v1/0.01/v1/`. `python sprout/pressure.py records` sums its records.
   - Before wave 2: compare its cost per block, peak memory and longest task with the scaling above.
   - Result, 22 December 2026: the job ran 5,777 s and ended FAILED: tasks 0 and 2–7 succeeded, and task 1 was preempted again after its one retry. 84 of the 89 blocks are written; E010N10 to E010N50 are not, and the next submit builds them. 30,345 block-seconds (at most 668), 32.4 GB read, sprout 6.11 GB and tallies 5.16 GB written, peak memory 5.69 GB of 7,000 MiB, 41.5 million km² counted. About 9–10 machine-hours, about $1.3.
+- Wave 2: `sprout-pressure-2015-2025-v1-202612222113`, submitted 22 December 2026 21:13 UTC, code df2c966, the whole plan of 48 tasks, 8 at a time. Tasks whose blocks are written skip them; 452 blocks remain, expected about $3.5, at most about $14.
+  - Status: `gcloud batch jobs describe sprout-pressure-2015-2025-v1-202612222113 --location=europe-west1 --project=nature-watch-387210`
+  - Cancel: `gcloud batch jobs delete sprout-pressure-2015-2025-v1-202612222113 --location=europe-west1 --project=nature-watch-387210`
+  - If a task fails again, submit the plan once more; only its unwritten blocks run.
