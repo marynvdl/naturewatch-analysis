@@ -18,6 +18,7 @@ The same table belongs in the app blueprint.
 | How a dataset becomes published objects                                         | This file                                                                                                                                                                             |
 | The hand-edited layer catalog                                                   | [`cookbook/recipes/`](../cookbook/recipes/)                                                                                                                                           |
 | How to run a step, and what that run cost                                       | The step README: [`cookbook/README.md`](../cookbook/README.md), [`seed/README.md`](../seed/README.md), [`sprout/README.md`](../sprout/README.md), [`gee/README.md`](../gee/README.md), [`places/README.md`](../places/README.md) |
+| Budgets, kill switch, quotas, and the bucket read alarm | [`ops/spending-cap/README.md`](../ops/spending-cap/README.md) |
 
 ## Data path
 
