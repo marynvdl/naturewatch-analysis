@@ -66,7 +66,7 @@ DATED = tuple(RECIPE["rules"]["dated"])
 STATIC = ("power_sites", "roads", "railways", "power_lines", "water_works")
 MASK = RECIPE["rules"]["datamask"]
 K = tallies.K
-STRIP_CELLS = 16  # 640 rows: whole 0.01 degree cells
+STRIP_CELLS = 8  # 320 rows: whole 0.01 degree cells; 16 peaked at 6.85 GB of 7,000 MiB in the pilot
 SAMPLE = ROOT / "data" / "pressure-sample"
 NO_YEAR = 9999
 
@@ -567,7 +567,8 @@ WORK = ROOT / "data" / "pressure"
 PILOT = tallies.PILOT  # the tally pilot's five blocks hold the three windows
 TASKS = 48
 PARALLEL = 8  # 16 CPUs across all regions (CPUS_ALL_REGIONS) and 8 external addresses in europe-west1
-SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30}
+SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30,
+         "max_run_seconds": 3 * 3600, "max_retries": 1}  # densest task is about 2 h; bounds a runaway
 GDAL_CACHE = 1536 * 2**20  # a 512-row tile row of every COG input, so a strip edge is not read twice
 CODE_FILES = (
     "sprout/pressure.py", *tallies.CODE_FILES,
@@ -689,12 +690,14 @@ def make_plan(pilot: bool) -> dict:
     return {"pilot": False, "groups": batch.groups(blocks, {b: 1.0 for b in blocks}, TASKS), "code": code}
 
 
-def command_submit(pilot: bool, approved: bool) -> None:
+def command_submit(pilot: bool, approved: bool, tasks: int | None = None) -> None:
+    """Submit the plan's first `tasks` groups, or all of them; a later submit skips the blocks already written."""
     plan = make_plan(pilot)
+    count = min(tasks or len(plan["groups"]), len(plan["groups"]))
     stamp = time.strftime("%Y%m%d%H%M", time.gmtime())
     name = f"sprout-{RECIPE['sprout']['id']}{'-pilot' if pilot else ''}-{stamp}"
     prefix = f"{SCRATCH}jobs/{name}/"
-    config = batch.batch_job(prefix, len(plan["groups"]), "sprout/pressure.py", CODE_FILES, PARALLEL, SHAPE)
+    config = batch.batch_job(prefix, count, "sprout/pressure.py", CODE_FILES, PARALLEL, SHAPE)
     install = (
         "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip\n"
         "python3 -m pip install -q --break-system-packages -r /tmp/in/stats/requirements.txt -r /tmp/in/cookbook/requirements.txt\n"
@@ -707,7 +710,7 @@ def command_submit(pilot: bool, approved: bool) -> None:
     (WORK / "recipe.json").write_text(json.dumps(RECIPE, default=str) + "\n")
     config_path = WORK / f"{name}.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
-    sizes = [len(g) for g in plan["groups"]]
+    sizes = [len(g) for g in plan["groups"][:count]]
     print(f"job {name}: {len(sizes)} task(s), {sum(sizes)} blocks, spot {SHAPE['machine']}, {min(len(sizes), PARALLEL)} at a time, "
           f"code {plan['code'][:7]}")
     print(f"status: gcloud batch jobs describe {name} --location={gcs.REGION} --project={gcs.PROJECT}")
@@ -777,12 +780,13 @@ def main() -> None:
     parser.add_argument("names", nargs="*")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--approved", action="store_true")
+    parser.add_argument("--tasks", type=int, help="submit only the first N tasks of the plan")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--recipe", type=Path)  # passed by the shared job layout; the recipe is read from cookbook/
     args = parser.parse_args()
     if args.command == "submit":
-        return command_submit(args.pilot, args.approved)
+        return command_submit(args.pilot, args.approved, args.tasks)
     if args.command == "run":
         return run_task(json.loads(args.plan.read_text()), args.work)
     if args.command == "records":
