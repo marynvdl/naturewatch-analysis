@@ -507,3 +507,17 @@ Rates as in the [ledger estimate](../stats/README.md#expected-global-cost): spot
 | Database | 7.85 million class figures, of which about 45–65% are not 0: 3.5–5.1 million `place_stats` rows at task 05's 480 bytes a row with indexes, 1.7–2.5 GB. The database goes from 6.3 GB to 8.0–8.8 GB of its 16 GB |
 
 **In all about $4.8–6.4 once, and $0.9–1.6 a month of storage.**
+
+### Runs
+
+Approved by the user on 22 December 2026: the datamask copy (`seed/README.md`), dams v4 and the five-block pilot. The full build and the count wait for the pilot's measured bytes and time.
+
+**Dams v4.** `sprout-dams-2026-10-v4-202612221415`, code f0de8dc, 8 tasks on spot `n2-standard-2`, every v3 block (289), submitted 22 December 2026 at 14:15 UTC.
+
+```bash
+python dams/sprout.py submit --approved
+python dams/sprout.py records
+python dams/sprout.py collect
+```
+
+It ran 2,354 s and succeeded. 289 blocks, 1,072,747,436 bytes in `gs://nature-watch-bucket/sprouts/dams/2026-10/v4/` with `dams-2026-10.vrt`. 138,749 dated shapes; 540,526,976 of the 669,757,773 dam and reservoir cells are dated (81%), 9,960,235 of them after 2015. No dated shape burned outside v3's cells. Through the VRTs, `kind` equals v3 and the whole of v4 equals the laptop windows. 16,383 block-seconds (57 s a block, at most 71 s), peak memory 6.5 GB: each block burns its shapes onto two whole-block grids. About 5.2 machine-hours with start-up, about $0.25, over the "under $0.05" estimated: the estimate left out reading and writing 40,000 × 40,000 cells a block.
