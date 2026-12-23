@@ -344,3 +344,16 @@ Selecting the ledger again showed the profile's read timing out too: filtered by
 **Why the reads were 15–20 times the estimate.** Each task reads Hansen in 1° bands of whole rows, about 320 MB each, and keeps 3 bands. Its places run north to south inside a block, but a large place reaches back to bands already dropped, and the failed tasks of the first job read again in the rerun. The estimate scaled Hansen's 68 GB, not what the pilot read: the pilots read about 8.7 GiB each, and scaled by perimeter (167 times) that is about 1,450 GiB, what the run read. A later run measures the pilot's bytes read before it is priced.
 
 The pilot's scratch objects under `scratch/ledger-run/ledger-001-pilot/` were deleted on 22 December 2026. The full run's counts and group records stay under `scratch/ledger-run/ledger-001/`.
+
+## Dominant pressure (task 07)
+
+`--columns pressure` runs the same commands on the 11 `pressure-<year>-v1` columns of the dominant-pressure sprout, as run `pressure-001`. It stores only non-zero rows: a counted place with no row for a class has 0 km² of it. It writes no covers, since task 05's run wrote them. Each group record now holds the bytes it read.
+
+### Pilot
+
+The 941 places of the task 05 pilot, selected again 23 December 2026, code fa077fb:
+
+- `pressure-001-pilot-count-202612230716`: the counts, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-001-pilot/`.
+- `pressure-001-pilot-check-202612230719`: direct counts of 20 places and the rim pass of the 5 largest.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `python stats/run.py pilotcheck --columns pressure`.
