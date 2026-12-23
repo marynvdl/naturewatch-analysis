@@ -372,3 +372,9 @@ Both succeeded on 23 December 2026: the count ran 399 s (355 s counting), the ch
 It succeeded: 268 s, 224.5 s counting (355 s before). Peak memory 4.96 GB (7.59 GB before). Read 506,042,263 bytes (700,502,192 before). `pilotcheck --columns pressure` passed again: 941 places, no issues, 59,499 rows, the 24 checked places agree, every place's years sum to the same area. Against the first pilot's counts: the same 59,499 keys, values within 1.6e-11 km².
 
 **Scaled to the full run** by perimeter (167 times): about 10.4 task-hours, about $0.6 with start-up; about 85 GB read, about $1.6; **about $2.2**, over the $0.8–1.5 in the task file.
+
+### Full count
+
+`pressure-001-count-202612230828`, code e906a5a, submitted 23 December 2026: the 50,990 boundaries of the current selection (selected again that day) in 64 groups, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-001/`. Spot `n2-highmem-2` (16 GB), since task 05's large ecoregion rims needed it, 8 at a time; each task at most an hour and one retry. Expected about $2.2–2.3.
+
+Status: `gcloud batch jobs describe pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. A group that fails: `submit --columns pressure --groups <i,…> --approved`; a group with a record is skipped. Then `records --columns pressure`.
