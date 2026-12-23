@@ -950,6 +950,8 @@ def command_submit(pilot: bool, approved: bool, check: bool, load: bool, only: l
         name = f"{run_name(pilot)}-check-{stamp:%Y%m%d%H%M}"
         plan = {"mode": "check", "run": run_name(pilot), "pilot": pilot, "columns": KIND, "check_name": name,
                 "check": check_places(rows, pilot)}
+        if KIND == "pressure" and not pilot:
+            plan["check"]["rim_pass"] = []  # the pilot's rim passes agreed; an ecoregion's rim read once a year costs about $0.2
         (folder / "check-plan.json").write_text(json.dumps(plan, indent=1) + "\n")
         print(f"job {name}: {len(plan['check']['direct'])} direct counts, {len(plan['check']['rim_pass'])} rim passes")
         submit(plan, name, 1, 1, approved)
