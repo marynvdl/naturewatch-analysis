@@ -93,9 +93,14 @@ COLUMN_SETS = {
     "ledger": ledger.all_columns,
     "pressure": lambda: [ledger.pressure_column(y) for y in PRESSURE_YEARS],
 }
-# The pressure sprout keeps its 11 years in one pixel-interleaved tile, and each year is its own column with its own
-# file handle. A larger shared /vsicurl/ cache lets the other years reuse a tile one year downloaded.
-PRESSURE_CURL_CACHE = 1024 * 2**20
+# The pressure sprout keeps its 11 years in one pixel-interleaved tile. A count reads each rim window once for all
+# years (YearsReader), one file handle a thread; the /vsicurl/ cache lets the threads share a downloaded tile.
+PRESSURE_CURL_CACHE = 256 * 2**20
+PRESSURE_GDAL_CACHE = 2**30
+PRESSURE_NODATA = int(PRESSURE["nodata"])
+PRESSURE_CLASSES = sorted(int(code) for code in PRESSURE["classes"])
+PRESSURE_LUT = np.full(256, len(PRESSURE_CLASSES), dtype=np.int64)  # code -> band index; others to a dropped bin
+PRESSURE_LUT[PRESSURE_CLASSES] = np.arange(len(PRESSURE_CLASSES))
 KIND = "ledger"  # the laptop's column set, from --columns; a Batch task reads its plan's
 
 
@@ -337,6 +342,57 @@ def add_seconds(part: str, seconds: float) -> None:
         SECONDS[part] = SECONDS.get(part, 0.0) + seconds
 
 
+class YearsReader:
+    """Every year of the pressure sprout through one block VRT a block, so one read serves the 11 columns.
+
+    Each thread opens its own handle: a GDAL dataset is not safe to read from two threads at once."""
+
+    def __init__(self, work: Path):
+        self.work = work
+        self.local = threading.local()
+        self.lock = threading.Lock()
+        self.files: dict = {}
+
+    def file_of(self, block: str) -> str:
+        with self.lock:
+            if block not in self.files:
+                dest = self.work / f"pressure-years--{block}.vrt"
+                gdal.BuildVRT(str(dest), [ledger.vsi(ledger.vrt_of(PRESSURE))], outputBounds=tallies.block_bounds(block),
+                              xRes=ledger.PIXEL, yRes=ledger.PIXEL, srcNodata=PRESSURE_NODATA, VRTNodata=PRESSURE_NODATA)
+                self.files[block] = str(dest)
+            return self.files[block]
+
+    def read(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
+        """(years, rows, cols) of class codes."""
+        block = block_of_pixel(row0, col0)
+        if block_of_pixel(row0 + rows - 1, col0 + cols - 1) != block:
+            raise ValueError("a read crosses a 10 degree block")
+        handles = self.local.__dict__.setdefault("handles", {})
+        if block not in handles:
+            handles.clear()  # a thread keeps one block open
+            handles[block] = gdal.Open(self.file_of(block))
+        ds = handles[block]
+        west, _south, _east, north = tallies.block_bounds(block)
+        return ds.ReadAsArray(col0 - ledger.pixel_col(west), row0 - ledger.pixel_row(north), cols, rows)
+
+
+def years_rim(reader: YearsReader, windows: list[RimWindow], pool=None) -> np.ndarray:
+    """(years, classes) km2 of the rim: each window read once, every year's classes summed by weight."""
+    years, nclass = len(PRESSURE_YEARS), len(PRESSURE_CLASSES)
+
+    def one(w: RimWindow) -> np.ndarray:
+        out = np.zeros((years, nclass), dtype=np.float64)
+        if not len(w.r):
+            return out
+        values = reader.read(w.row0, w.col0, w.rows, w.cols)[:, w.r, w.c]
+        for i in range(years):
+            out[i] = np.bincount(PRESSURE_LUT[values[i]], weights=w.weight, minlength=nclass + 1)[:nclass]
+        return out
+
+    parts = pool.map(one, windows) if pool is not None else map(one, windows)
+    return sum(parts, np.zeros((years, nclass), dtype=np.float64))
+
+
 def count_boundary(shape, columns, readers: dict, cell_readers: dict, pool=None):
     """Every band of every column for one shape. Returns the cover and {column id: sums}.
 
@@ -346,6 +402,15 @@ def count_boundary(shape, columns, readers: dict, cell_readers: dict, pool=None)
     windows = rim_windows(cov)
     pieces = interior_pieces(cov)
     add_seconds("covers", time.perf_counter() - t0)
+    if "years" in readers:  # the pressure columns: one read of each rim window for every year
+        t = time.perf_counter()
+        rim = years_rim(readers["years"], windows, pool)
+        add_seconds("rim", time.perf_counter() - t)
+        t = time.perf_counter()
+        inner = dict((pool.map if pool is not None else map)(
+            lambda c: (c.id, column_interior(cell_readers[c.id], len(c.bands), pieces)), columns))
+        add_seconds("interior", time.perf_counter() - t)
+        return cov, {c.id: inner[c.id] + rim[i] for i, c in enumerate(columns)}
 
     def one(column):
         t = time.perf_counter()
@@ -538,8 +603,11 @@ def run_count(plan: dict, work: Path) -> None:
     ids = plan["groups"][index]
     boundaries = {bid: plan["boundaries"][bid] for bid in ids}
     columns = columns_of(plan)
-    fixes = {c.id: tallies.fixes_of(c) for c in columns}
-    readers = {c.id: BlockReader(c, work, fixes[c.id]) for c in columns}
+    if plan.get("columns") == "pressure":
+        readers = {"years": YearsReader(work)}
+    else:
+        fixes = {c.id: tallies.fixes_of(c) for c in columns}
+        readers = {c.id: BlockReader(c, work, fixes[c.id]) for c in columns}
     cells = {c.id: open_cells(c) for c in columns}
     counted, covers, issues, rim_px = count_group(fetch_shapes(database_url(), ids), ids, columns, readers, cells)
     sizes = write_group(plan, name, boundaries, counted, covers, work)
@@ -721,6 +789,7 @@ def run_task(plan: dict, work: Path) -> None:
     gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
     gdal.SetConfigOption("CPL_VSIL_NETWORK_STATS_ENABLED", "YES")
     if (plan.get("count_plan") or plan).get("columns") == "pressure":
+        gdal.SetCacheMax(PRESSURE_GDAL_CACHE)
         gdal.SetConfigOption("CPL_VSIL_CURL_CACHE_SIZE", str(PRESSURE_CURL_CACHE))
     {"count": run_count, "check": run_check, "load": run_load}[plan["mode"]](plan, work)
 
