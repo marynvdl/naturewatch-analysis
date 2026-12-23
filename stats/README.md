@@ -357,3 +357,10 @@ The 941 places of the task 05 pilot, selected again 23 December 2026, code fa077
 - `pressure-001-pilot-check-202612230719`: direct counts of 20 places and the rim pass of the 5 largest.
 
 Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `python stats/run.py pilotcheck --columns pressure`.
+
+Both succeeded on 23 December 2026: the count ran 399 s (355 s counting), the check 243 s.
+
+- **Counts.** 941 of 941 boundaries, no issues. 59,499 non-zero rows of the 144,914 a place-year-class grid would hold (41%), 63 a place. Counts 208,223 bytes. Read 700,502,192 bytes. Rim 110,552,000 pixels.
+- **`pilotcheck --columns pressure`.** The 24 checked places (20 direct counts, 5 rim passes) agree in every year and class. Every place's classes sum to the same area in all 11 years.
+- **Memory.** Peak 7.59 GB, over the task's 7,000 MiB and near the machine's 8 GB; task 05's pilot peaked at 4.46 GB. The 1 GB `/vsicurl/` cache and the 11 handles on one pixel-interleaved sprout added the difference.
+- **Scaled to the full run** by perimeter (167 times the pilot): about 16.5 task-hours, about $0.9 with start-up; about 117 GB read, about $2.2; **about $3.1**, over the $0.8–1.5 estimated in the task file. About 3.2 million rows.
