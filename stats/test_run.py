@@ -247,3 +247,43 @@ def test_a_rerun_keeps_each_group_name(monkeypatch):
     assert rerun["groups"] == [["d"], ["a"]] and rerun["group_names"] == ["g0002", "g0000"]
     assert rerun["rerun_of"] == "j" and plan["groups"] == [["a"], ["b", "c"], ["d"]]
     assert int(run.RERUN_SHAPE["memory_mib"]) > int(run.SHAPE["memory_mib"])
+
+
+def test_pressure_stats():
+    assert run.stat_of("pressure-2015-v1", "tree_loss") == ("dominant_tree_loss_area", 2015)
+    assert run.stat_of("pressure-2025-v1", "none") == ("dominant_none_area", 2025)
+    columns = run.columns_of({"columns": "pressure"})
+    assert [c.id for c in columns] == [f"pressure-{y}-v1" for y in range(2015, 2026)]
+    assert len(run.stat_ids(columns)) == 14
+    assert [c.id for c in run.columns_of({})] == [c.id for c in ledger.all_columns()]
+    assert "cookbook/recipes/pressure-2015-2025-v1.yaml" in run.CODE_FILES
+
+
+def test_years_rim_equals_column_rim():
+    rng = np.random.default_rng(7)
+    codes = np.array([0, 1, 5, 6, 11, 12, 13, 255], np.uint8)
+    years = rng.choice(codes, size=(11, 8, 9))
+
+    class Years:
+        def read(self, row0, col0, rows, cols):
+            return years[:, row0:row0 + rows, col0:col0 + cols]
+
+    class Year:
+        def __init__(self, column, i):
+            self.column, self.i = column, i
+
+        def read(self, row0, col0, rows, cols):
+            return {"v": years[self.i, row0:row0 + rows, col0:col0 + cols]}
+
+    windows = [run.RimWindow(0, 0, 4, 5, np.array([0, 1, 3, 3]), np.array([0, 4, 2, 1]), rng.random(4)),
+               run.RimWindow(4, 3, 4, 6, np.array([0, 2]), np.array([5, 0]), rng.random(2)),
+               run.RimWindow(1, 1, 2, 2, np.array([], int), np.array([], int), np.array([]))]
+    got = run.years_rim(Years(), windows)
+    for i, column in enumerate(run.columns_of({"columns": "pressure"})):
+        want = run.column_rim(Year(column, i), windows)
+        assert np.allclose(got[i], want, rtol=0, atol=1e-12)
+
+
+def test_pressure_shape():
+    assert run.PRESSURE_SHAPE["machine"] == "n2-highmem-2"
+    assert run.PRESSURE_SHAPE["max_run_seconds"] == 3600 and run.PRESSURE_SHAPE["max_retries"] == 1

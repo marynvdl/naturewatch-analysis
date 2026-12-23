@@ -50,7 +50,13 @@ seed:
       dtype: uint8
       tile_count: 504
       bytes: 58875497056
-  # datamask (0 no data, 1 land, 2 water) is not copied.
+    datamask:
+      # 0 no data, 1 mapped land, 2 permanent water. Copied on 22 December 2026 for the dominant pressure (Stats
+      # Ledger task 07): water and Old-growth where no pressure is.
+      dtype: uint8
+      values: {nodata: 0, land: 1, water: 2}
+      tile_count: 504
+      bytes: 8382109151
 loss:
   # A lossyear cell counts as tree loss where treecover2000 is at least this. Chosen by the user on
   # 19 December 2026; the closest threshold to the FAO forest definition, which keeps savanna woodland.

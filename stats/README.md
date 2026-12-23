@@ -344,3 +344,55 @@ Selecting the ledger again showed the profile's read timing out too: filtered by
 **Why the reads were 15–20 times the estimate.** Each task reads Hansen in 1° bands of whole rows, about 320 MB each, and keeps 3 bands. Its places run north to south inside a block, but a large place reaches back to bands already dropped, and the failed tasks of the first job read again in the rerun. The estimate scaled Hansen's 68 GB, not what the pilot read: the pilots read about 8.7 GiB each, and scaled by perimeter (167 times) that is about 1,450 GiB, what the run read. A later run measures the pilot's bytes read before it is priced.
 
 The pilot's scratch objects under `scratch/ledger-run/ledger-001-pilot/` were deleted on 22 December 2026. The full run's counts and group records stay under `scratch/ledger-run/ledger-001/`.
+
+## Dominant pressure (task 07)
+
+`--columns pressure` runs the same commands on the 11 `pressure-<year>-v1` columns of the dominant-pressure sprout, as run `pressure-001`. It stores only non-zero rows: a counted place with no row for a class has 0 km² of it. It writes no covers, since task 05's run wrote them. Each group record now holds the bytes it read.
+
+### Pilot
+
+The 941 places of the task 05 pilot, selected again 23 December 2026, code fa077fb:
+
+- `pressure-001-pilot-count-202612230716`: the counts, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-001-pilot/`.
+- `pressure-001-pilot-check-202612230719`: direct counts of 20 places and the rim pass of the 5 largest.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `python stats/run.py pilotcheck --columns pressure`.
+
+Both succeeded on 23 December 2026: the count ran 399 s (355 s counting), the check 243 s.
+
+- **Counts.** 941 of 941 boundaries, no issues. 59,499 non-zero rows of the 144,914 a place-year-class grid would hold (41%), 63 a place. Counts 208,223 bytes. Read 700,502,192 bytes. Rim 110,552,000 pixels.
+- **`pilotcheck --columns pressure`.** The 24 checked places (20 direct counts, 5 rim passes) agree in every year and class. Every place's classes sum to the same area in all 11 years.
+- **Memory.** Peak 7.59 GB, over the task's 7,000 MiB and near the machine's 8 GB; task 05's pilot peaked at 4.46 GB. The 1 GB `/vsicurl/` cache and the 11 handles on one pixel-interleaved sprout added the difference.
+- **Scaled to the full run** by perimeter (167 times the pilot): about 16.5 task-hours, about $0.9 with start-up; about 117 GB read, about $2.2; **about $3.1**, over the $0.8–1.5 estimated in the task file. About 3.2 million rows.
+
+**Shared read.** Code 07a6625 reads each rim window once for all 11 years, through one block VRT of the whole sprout and one file handle a thread (`YearsReader`), and sums every year's classes from that read; the interior still comes from each year's tally. The GDAL cache is 1 GB and the `/vsicurl/` cache 256 MB for a pressure run. The first pilot's counts and record were deleted from scratch, kept locally in `data/ledger-run/pressure-001-pilot/first/`, and its check results kept.
+
+- `pressure-001-pilot-count-202612230813`: the 941 places again, into the same prefix.
+
+It succeeded: 268 s, 224.5 s counting (355 s before). Peak memory 4.96 GB (7.59 GB before). Read 506,042,263 bytes (700,502,192 before). `pilotcheck --columns pressure` passed again: 941 places, no issues, 59,499 rows, the 24 checked places agree, every place's years sum to the same area. Against the first pilot's counts: the same 59,499 keys, values within 1.6e-11 km².
+
+**Scaled to the full run** by perimeter (167 times): about 10.4 task-hours, about $0.6 with start-up; about 85 GB read, about $1.6; **about $2.2**, over the $0.8–1.5 in the task file.
+
+### Full count
+
+`pressure-001-count-202612230828`, code e906a5a, submitted 23 December 2026: the 50,990 boundaries of the current selection (selected again that day) in 64 groups, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-001/`. Spot `n2-highmem-2` (16 GB), since task 05's large ecoregion rims needed it, 8 at a time; each task at most an hour and one retry. Expected about $2.2–2.3.
+
+Status: `gcloud batch jobs describe pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. A group that fails: `submit --columns pressure --groups <i,…> --approved`; a group with a record is skipped. Then `records --columns pressure`.
+
+It succeeded in 5,203 s, all 64 tasks, no retries needed: 50,990 of 50,990 boundaries counted, no issues. 3,666,770 rows; counts 14.8 MB. 35,509 task-seconds, the longest group 1,622 s; peak memory 11.4 GB of the 16 GB. Rim 22.7 billion pixels.
+
+- **Read 179,989,684,241 bytes**, about twice the 85 GB scaled from the pilot. The rim was 205 times the pilot's, not 167, and read 7.9 bytes a rim pixel against the pilot's 4.6: the pilot's South African places sit close together and share tiles; the rest of the world's places mostly do not.
+- **Cost:** about 15 machine-hours of spot `n2-highmem-2` with start-up, $0.7–1.0; reads $3.35; **about $4.1–4.4**, against the $2.2–2.3 expected.
+- **Database, 23 December 2026:** 6.57 GB in all; `place_stats` 2.39 GB for 4,438,866 rows, 563 bytes a row. The 3.67 million rows add about 2.1 GB, to about 8.6 GB.
+
+**Check, 23 December 2026.** `pressure-001-check-202612231003` (direct counts only; the pilot's rim passes agreed, and an ecoregion's rim read once a year costs about $0.2) ran 145 s. `check --columns pressure`: the 20 places agree in every year and class. Over all 50,990 places, a place's classes sum to the same area in all 11 years within 3.3e-6 of it (the largest spread 0.30 km², float32 tallies). 27 counted places have no rows: their ground is wholly outside Hansen's land and water.
+
+### Load
+
+The app migration `20261223120000_dominant_pressure.sql` was applied to the hosted database on 23 December 2026 (`supabase db push --linked`, dry run first): 11 sprouts, 154 sprout sources, 14 stats. `pressure-001-load-202612231017`, one task, then writes the 3,666,770 rows in one transaction, one stat run a year, and selects the 14 stats in each year.
+
+Status: `gcloud batch jobs describe pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Its log ends with the runs, rows written and rows stored.
+
+It succeeded in 3,096 s. In the hosted database: 11 stat runs `succeeded`, each over 50,990 boundaries, with 332,118 (2015) to 335,548 (2025) rows, 3,666,770 in all, as written; no issues; 154 selections (14 stats × 11 years). The database went from 6.57 GB to 8.72 GB, `place_stats` from 2.39 GB to 4.54 GB.
+
+The pilot's scratch objects under `scratch/ledger-run/pressure-001-pilot/` were deleted on 23 December 2026. The full run's counts and group records stay under `scratch/ledger-run/pressure-001/`.

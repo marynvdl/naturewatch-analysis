@@ -1,0 +1,80 @@
+# Hand-edited catalog for the dominant-pressure sprout (Stats Ledger task 07 in naturewatch-app).
+# One class a pixel and a year, 2015-2025: the first pressure present in `classes` order, else water or Old-growth from
+# Hansen's datamask. Pressures overlap, so this is how their shares can be stacked: a place's classes add up to its
+# ground. The order, the years, the built floor and the water class were chosen by the user on 22 December 2026.
+# sprout/pressure.py builds it and its tallies; stats/ledger.py pressure_column counts it.
+id: pressure-2015-2025-v1
+title: Dominant pressure 2015-2025
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+years: {first: 2015, last: 2025}
+inputs:
+  # Each recipe's sprout, as the ledger reads it. Cropland applies the remove corrections of its -v4 recipe's year,
+  # mines every approved correction in the years the correction names.
+  cropland: {recipes: cropland-<year>-v4, first: 2015, last: 2024}
+  built: buildings-2023-v2
+  mines: mines-2026-10-v1
+  oil_gas_sites: oil-gas-sites-2026-10-v1
+  power_sites: power-sites-2026-10-v1
+  dams: dams-2026-10-v4
+  roads: roads-2026-10-v1
+  railways: railways-2026-10-v1
+  power_lines: power-lines-2026-10-v1
+  pipelines: pipelines-2026-10-v1
+  water_works: water-works-2026-10-v1
+  hansen: hansen-gfc-2025-v1  # lossyear and treecover2000, and datamask for water and land
+rules:
+  # A pixel is built where the building share is at least this, the map's paint floor.
+  built_share_floor: 0.2
+  # Tree loss since 2001 in year Y: lossyear 1 to Y - 2000, where treecover2000 reaches the Hansen recipe's threshold.
+  tree_loss: since-2001
+  # These count from their sprout's `since` year, and every year when undated (since 0), as the map's year filter.
+  # Every other pressure is one snapshot and counts in every year.
+  dated: [mines, oil_gas_sites, dams, pipelines]
+  # A pressure keeps its class on any datamask value. The rest is water (datamask 2), Old-growth (1) or nodata (0).
+  datamask: {nodata: 0, land: 1, water: 2}
+# The class codes, in the order of the Design. The first pressure present wins.
+classes:
+  0: none  # Old-growth: land with no pressure
+  1: built
+  2: mines
+  3: oil_gas_sites
+  4: power_sites
+  5: dams
+  6: roads
+  7: railways
+  8: power_lines
+  9: pipelines
+  10: water_works
+  11: cropland
+  12: tree_loss
+  13: water  # water with no pressure
+nodata: 255
+# The year each class's data comes from, where it is not the year itself, so the app can mark a carried year.
+# Cropland 2025 is the 2024 sprout. The dated layers are a snapshot counted from each feature's year.
+data_year:
+  built: 2023
+  mines: 2026
+  oil_gas_sites: 2026
+  power_sites: 2026
+  dams: 2026
+  roads: 2026
+  railways: 2026
+  power_lines: 2026
+  pipelines: 2026
+  water_works: 2026
+  cropland: {2025: 2024}
+sprout:
+  id: pressure-2015-2025-v1
+  path: gs://nature-watch-bucket/sprouts/pressure/2015-2025/v1/
+  vrt: pressure-2015-2025.vrt
+  # One COG per 10 degree block, one band a year (band 1 is 2015), named by the year.
+  nodata: 255
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+tallies:
+  # One ledger column a year, pressure-<year>-v1: one band a class, in km2, as stats/tallies.py writes them.
+  path: gs://nature-watch-bucket/tallies/pressure-<year>-v1/0.01/v1/

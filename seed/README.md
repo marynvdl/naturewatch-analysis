@@ -156,7 +156,7 @@ Stats Ledger task 02. The recipe is [`cookbook/recipes/hansen-gfc-2025-v1.yaml`]
 - **Layers kept:**
   - `lossyear`: 0, or 1–25 for 2001–2025. The download page says 1–20, but the files hold 1–25.
   - `treecover2000`: percent 0–100.
-- **Layers not copied:** `datamask`, `gain`, `first` and `last`.
+- **Layers not copied:** `gain`, `first` and `last`. `datamask` was copied on 22 December 2026 (below).
 - **Missing `lossyear` tiles:** v1.12 and v1.13 list 280 `lossyear` tiles but 504 of every other layer. The 224 missing tiles are mostly ocean, and some of them hold land. `10S_180W` (Samoa) and `00N_070E` both had no loss at all in v1.11, so a missing tile means no loss and reads as 0.
 - **Read test:** the 4,000 rows from 5° N to 4° N of `lossyear 10N_010E` read from the publisher's bucket over HTTPS in 2.4 s. That is 10.4 MB compressed, about 4.3 MB/s on one connection from the laptop.
 
@@ -181,3 +181,16 @@ gcloud storage cp -I gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/ < url
   - Storage: about $1.65 a month for 63.4 GiB in the EU bucket.
   - Transfer out of the publisher's bucket: billed to the publisher, because requester-pays is off.
   - Check: one `lossyear` tile downloaded, about $0.002.
+
+### Datamask copy, 22 December 2026
+
+Stats Ledger task 07, for water and Old-growth in the dominant pressure (`sprout/README.md`, "pressure 2015-2025 v1"). Approved by the user on 22 December 2026.
+
+```bash
+gcloud storage ls "gs://earthenginepartners-hansen/GFC-2025-v1.13/Hansen_GFC-2025-v1.13_datamask_*.tif" > urls.txt
+gcloud storage cp -I gs://nature-watch-bucket/seeds/hansen/gfc/2025-v1.13/ < urls.txt
+```
+
+- **Result:** 504 `datamask` tiles, 8,382,109,151 bytes, beside the other layers with the publisher's file names. The copy ran server-side from 14:06 to 14:12 UTC.
+- **Check:** every object's name, size and CRC32C equals the source listing.
+- **Cost:** about $0.16 of multi-region replication and under $0.01 of writes; storage about $0.20 a month for 7.81 GiB. The transfer out of the publisher's bucket is billed to the publisher.

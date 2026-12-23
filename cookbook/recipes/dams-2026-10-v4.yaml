@@ -1,0 +1,31 @@
+# Hand-edited catalog for dams and reservoirs, sprout version 4 (Stats Ledger task 07, dominant pressure).
+# Version 3's `kind` band unchanged, with a `since` band from the dam records of the Dam Years parcel, so the dominant
+# pressure counts a dam and its reservoir from their year. The ledger's dams column and the tiles stay on version 3.
+# Everything else about the layer (sources, rules, tiles) is dams-2026-10-v3.yaml.
+id: dams-2026-10-v4
+title: Dams and reservoirs with years, Global Dam Watch v1.0, Overture release 2026-10-21.0 and the dam records
+from: dams-2026-10-v3
+records: dam-records-v2  # cookbook/recipes/dam-records-v2.yaml: blocks/<block>/shapes.parquet and index.parquet
+period: {start: 2024-07-25, end: 2026-10-21}
+extent: global
+grid:
+  crs: EPSG:4326
+  pixel_size_deg: 0.00025
+  origin: [-180, 90]
+  dtype: uint8
+sprout:
+  id: dams-2026-10-v4
+  path: gs://nature-watch-bucket/sprouts/dams/2026-10/v4/
+  vrt: dams-2026-10.vrt
+  # Version 3's blocks and their `kind`, cell for cell.
+  from: gs://nature-watch-bucket/sprouts/dams/2026-10/v3/dams-2026-10.vrt
+  # `since` follows version 3's burn: a reservoir or polygon wall marks the cells whose centre it holds, a wall line
+  # every cell it touches, a point the cell it falls in. Each shape takes its dam's `since` from the records index.
+  burn: {polygons: cell_centre, lines: all_touched, points: cell}
+  nodata: none
+  compression: {method: deflate, level: 6, predictor: none, blocksize: 512}
+  bands:
+    kind: {0: none, 1: reservoir, 2: dam}
+    # The earliest dated year of the shapes marking a cell where `kind` is not 0, as year - 1900. A year before 1901
+    # is stored as 1 (1901 or before). 0 where no dated shape marks the cell, or `kind` is 0: undated, every year.
+    since: {offset: 1900, none: 0, floor: 1}

@@ -288,6 +288,25 @@ def all_columns() -> list[Column]:
     return cols
 
 
+PRESSURE_RECIPE = "pressure-2015-2025-v1"
+
+
+def pressure_column(year: int) -> Column:
+    """The dominant pressure of one year (task 07): one band a class, read from the sprout's band for the year.
+
+    Not in all_columns(): the task 05 run counted those 21, and this column is counted on its own."""
+    recipe = load(PRESSURE_RECIPE)
+    first, last = recipe["years"]["first"], recipe["years"]["last"]
+    if not first <= year <= last:
+        raise ValueError(f"no dominant pressure for {year}")
+    classes = sorted((int(code), name) for code, name in recipe["classes"].items())
+    lut = np.full(256, len(classes), dtype=np.int64)
+    for index, (code, _name) in enumerate(classes):
+        lut[code] = index
+    bands = tuple((name, equal(code)) for code, name in classes)
+    return Column(f"pressure-{year}-v1", {"v": (vrt_of(recipe), year - first + 1)}, bands, classes=lambda x: lut[x["v"]])
+
+
 # ---- reading --------------------------------------------------------------------
 
 
