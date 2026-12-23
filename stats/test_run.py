@@ -282,3 +282,8 @@ def test_years_rim_equals_column_rim():
     for i, column in enumerate(run.columns_of({"columns": "pressure"})):
         want = run.column_rim(Year(column, i), windows)
         assert np.allclose(got[i], want, rtol=0, atol=1e-12)
+
+
+def test_pressure_shape():
+    assert run.PRESSURE_SHAPE["machine"] == "n2-highmem-2"
+    assert run.PRESSURE_SHAPE["max_run_seconds"] == 3600 and run.PRESSURE_SHAPE["max_retries"] == 1

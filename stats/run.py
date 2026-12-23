@@ -76,6 +76,9 @@ PARALLEL = 8  # one external address a machine, and europe-west1 allows 8
 SHAPE = {**batch.SHAPE, "machine": "n2-standard-2", "disk_gb": 30}
 # A rerun of groups that ran out of memory on 8 GB. Same count, twice the memory.
 RERUN_SHAPE = {**SHAPE, "machine": "n2-highmem-2", "memory_mib": "15000"}
+# Task 05's large ecoregion rims needed 16 GB; the pressure count starts there. A group is about 10 minutes, so an
+# hour and one retry bound a runaway.
+PRESSURE_SHAPE = {**RERUN_SHAPE, "max_run_seconds": 3600, "max_retries": 1}
 PYARROW = "pyarrow==15.0.2"  # the image's numpy is 1.26; later pyarrow wheels need numpy 2
 SHAPES_AT_ONCE = 100
 # Hansen's GeoTIFFs are strips one row high and 10 degrees wide, so any window reads whole rows. Its reads go through
@@ -959,13 +962,14 @@ def command_submit(pilot: bool, approved: bool, check: bool, load: bool, only: l
         print(f"job {name}: groups {', '.join(rerun['group_names'])}, "
               f"{sum(len(g) for g in rerun['groups']):,} boundaries, spot {RERUN_SHAPE['machine']}, "
               f"{min(len(only), PARALLEL)} at a time, code {rerun['rerun_code'][:7]}")
-        submit(rerun, name, len(only), PARALLEL, approved, RERUN_SHAPE)
+        submit(rerun, name, len(only), PARALLEL, approved, PRESSURE_SHAPE if KIND == "pressure" else RERUN_SHAPE)
         return
     sizes = [len(g) for g in plan["groups"]]
-    print(f"job {plan['job']}: {len(sizes)} task(s), {sum(sizes):,} boundaries, spot {SHAPE['machine']}, "
+    shape = PRESSURE_SHAPE if KIND == "pressure" else SHAPE
+    print(f"job {plan['job']}: {len(sizes)} task(s), {sum(sizes):,} boundaries, spot {shape['machine']}, "
           f"{min(len(sizes), PARALLEL)} at a time, code {plan['code'][:7]}")
     print(f"output: {run_prefix(plan)} and {covers_prefix(plan)}")
-    submit(plan, plan["job"], len(sizes), PARALLEL, approved)
+    submit(plan, plan["job"], len(sizes), PARALLEL, approved, shape)
 
 
 def _fetch_records(plan: dict, dest: Path) -> dict:
