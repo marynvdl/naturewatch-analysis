@@ -247,3 +247,13 @@ def test_a_rerun_keeps_each_group_name(monkeypatch):
     assert rerun["groups"] == [["d"], ["a"]] and rerun["group_names"] == ["g0002", "g0000"]
     assert rerun["rerun_of"] == "j" and plan["groups"] == [["a"], ["b", "c"], ["d"]]
     assert int(run.RERUN_SHAPE["memory_mib"]) > int(run.SHAPE["memory_mib"])
+
+
+def test_pressure_stats():
+    assert run.stat_of("pressure-2015-v1", "tree_loss") == ("dominant_tree_loss_area", 2015)
+    assert run.stat_of("pressure-2025-v1", "none") == ("dominant_none_area", 2025)
+    columns = run.columns_of({"columns": "pressure"})
+    assert [c.id for c in columns] == [f"pressure-{y}-v1" for y in range(2015, 2026)]
+    assert len(run.stat_ids(columns)) == 14
+    assert [c.id for c in run.columns_of({})] == [c.id for c in ledger.all_columns()]
+    assert "cookbook/recipes/pressure-2015-2025-v1.yaml" in run.CODE_FILES

@@ -17,6 +17,10 @@ place_stats row in km2, the issues and the selections, in one transaction.
   python stats/run.py collect                    covers.json, the list of covered boundaries
   python stats/run.py submit --load [--approved] the rows into the hosted database, on Batch
 
+With --columns pressure, each command works on the dominant-pressure run of task 07 instead: the 11 pressure-<year>-v1
+columns, run pressure-001. It keeps only the non-zero rows (a counted place with no row has 0 km2 of that class),
+and writes no covers: the task 05 run wrote them.
+
 The database URL is read on Batch from secret naturewatch-facts-database-url. It is never printed or stored.
 """
 from __future__ import annotations
@@ -81,8 +85,18 @@ STRIP_ROWS = ledger.to_px(1)
 STRIP_BANDS_KEPT = 3  # about 1 GB
 COLUMN_THREADS = 8  # the columns of a place read at once; each read mostly waits on the bucket
 GDAL_CACHE = int(2.5 * 2**30)  # the source tiles of a task's nearby places, with room for one Hansen band
-CODE_FILES = ("stats/run.py", *tallies.CODE_FILES)
+CODE_FILES = ("stats/run.py", *tallies.CODE_FILES, "cookbook/recipes/pressure-2015-2025-v1.yaml")
 CROP_PERIOD = date(2024, 1, 1)  # the year place_crops_percent reads
+PRESSURE = ledger.load(ledger.PRESSURE_RECIPE)
+PRESSURE_YEARS = range(PRESSURE["years"]["first"], PRESSURE["years"]["last"] + 1)
+COLUMN_SETS = {
+    "ledger": ledger.all_columns,
+    "pressure": lambda: [ledger.pressure_column(y) for y in PRESSURE_YEARS],
+}
+# The pressure sprout keeps its 11 years in one pixel-interleaved tile, and each year is its own column with its own
+# file handle. A larger shared /vsicurl/ cache lets the other years reuse a tile one year downloaded.
+PRESSURE_CURL_CACHE = 1024 * 2**20
+KIND = "ledger"  # the laptop's column set, from --columns; a Batch task reads its plan's
 
 
 # --------------------------------------------------------------------------
@@ -95,9 +109,15 @@ def theme_of(column_id: str) -> str:
     return re.sub(r"-\d{4}(-\d{2})?-v\d+$", "", column_id)
 
 
+def columns_of(plan: dict) -> list:
+    return COLUMN_SETS[plan.get("columns", "ledger")]()
+
+
 def stat_of(column_id: str, band: str) -> tuple[str, int | None]:
-    """The stat id of a ledger band, and its year when the band has one (cropland and tree loss)."""
+    """The stat id of a ledger band, and its year when the band has one (cropland, tree loss and pressure)."""
     theme = theme_of(column_id)
+    if theme == "pressure":
+        return f"dominant_{band}_area", int(column_id.split("-")[1])
     if theme == "cropland":
         year = int(column_id.split("-")[1])
         return {"valid": "crops_valid_area", "crops": "crops_area"}[band], year
@@ -464,16 +484,22 @@ def write_parquet(table, dest: str, work: Path) -> int:
 def write_group(plan: dict, name: str, boundaries: dict, counted: dict, covers: dict, work: Path) -> dict:
     import pyarrow as pa
 
+    pressure = plan.get("columns") == "pressure"
     ids, columns, bands, values = [], [], [], []
     for bid, sums in counted.items():
-        for column in ledger.all_columns():
+        for column in columns_of(plan):
             for (band, _fn), value in zip(column.bands, sums[column.id]):
+                if pressure and value == 0:
+                    continue
                 ids.append(bid)
                 columns.append(column.id)
                 bands.append(band)
                 values.append(float(value))
     counts = pa.table({"boundary_id": ids, "column": columns, "band": bands, "value": pa.array(values, pa.float64())})
-    sizes = {"counts": write_parquet(counts, f"{run_prefix(plan)}counts/{name}.parquet", work)}
+    sizes = {"counts": write_parquet(counts, f"{run_prefix(plan)}counts/{name}.parquet", work), "rows": counts.num_rows}
+    if pressure:
+        sizes["covers"] = sizes["index"] = 0
+        return sizes
 
     rows = {"boundary_id": [], "version": [], "cell_row": [], "cell_col": [], "rim": []}
     for bid, cov in covers.items():
@@ -511,7 +537,7 @@ def run_count(plan: dict, work: Path) -> None:
     started = time.perf_counter()
     ids = plan["groups"][index]
     boundaries = {bid: plan["boundaries"][bid] for bid in ids}
-    columns = ledger.all_columns()
+    columns = columns_of(plan)
     fixes = {c.id: tallies.fixes_of(c) for c in columns}
     readers = {c.id: BlockReader(c, work, fixes[c.id]) for c in columns}
     cells = {c.id: open_cells(c) for c in columns}
@@ -522,9 +548,10 @@ def run_count(plan: dict, work: Path) -> None:
         "boundaries": len(ids),
         "counted": len(counted),
         "issues": issues,
-        "rows": len(counted) * sum(len(c.bands) for c in columns),
+        "rows": sizes.pop("rows"),
         "rim_pixels": rim_px,
         "bytes": sizes,
+        "bytes_read": bytes_read(),
         "seconds": round(time.perf_counter() - started, 1),
         "peak_memory_bytes": batch.peak_memory_bytes(),
         "part_seconds": {k: round(v, 1) for k, v in sorted(SECONDS.items(), key=lambda kv: -kv[1])},
@@ -537,7 +564,7 @@ def run_count(plan: dict, work: Path) -> None:
 def run_check(plan: dict, work: Path) -> None:
     """Direct full-resolution counts of the check places, and the per-column rim pass of the ledger sample."""
     out_path = f"{run_prefix(plan)}check/{plan['check_name']}.json"
-    columns = ledger.all_columns()
+    columns = columns_of(plan)
     fixes = {c.id: tallies.fixes_of(c) for c in columns}
     readers = {c.id: BlockReader(c, work, fixes[c.id]) for c in columns}
     cells = {c.id: open_cells(c) for c in columns}
@@ -616,7 +643,7 @@ def read_counts(plan: dict, name: str, work: Path):
 
 def run_load(plan: dict, work: Path) -> None:
     count_plan = plan["count_plan"]
-    columns = ledger.all_columns()
+    columns = columns_of(count_plan)
     names = [group_name(i) for i in range(len(count_plan["groups"]))]
     records = {}
     for name in names:
@@ -666,16 +693,23 @@ def run_load(plan: dict, work: Path) -> None:
                 for name, _fn in column.bands:
                     stat, year = stat_of(column.id, name)
                     conn.execute(SELECT_SQL, (stat, period_of(year, periods[column.id])[0], column.id, METHOD_ID))
-            conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
+            if count_plan.get("columns", "ledger") == "ledger":
+                conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
             conn.execute(FINISH_SQL, ("partial" if issues else "succeeded", list(runs.values())))
-            # The list reads a materialized copy of the 2024 cropland percent.
-            conn.execute("select public.refresh_place_crops_percent()")
+            if count_plan.get("columns", "ledger") == "ledger":
+                # The list reads a materialized copy of the 2024 cropland percent.
+                conn.execute("select public.refresh_place_crops_percent()")
         stored = conn.execute("select count(*) as n from public.place_stats where stat_run_id = any(%s::uuid[])",
                               (list(runs.values()),)).fetchone()["n"]
     print(json.dumps({"runs": runs, "rows": written, "stored": stored, "issues": len(issues),
                       "seconds": round(time.perf_counter() - t0, 1), "peak_memory_bytes": batch.peak_memory_bytes()}), flush=True)
     if stored != written:
         raise SystemExit(f"stored {stored} rows, wrote {written}")
+
+
+def bytes_read() -> int:
+    stats = json.loads(gdal.NetworkStatsGetAsSerializedJSON() or "{}")
+    return int(stats.get("methods", {}).get("GET", {}).get("downloaded_bytes", 0))
 
 
 def run_task(plan: dict, work: Path) -> None:
@@ -685,6 +719,9 @@ def run_task(plan: dict, work: Path) -> None:
     gdal.SetCacheMax(GDAL_CACHE)
     gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
     gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
+    gdal.SetConfigOption("CPL_VSIL_NETWORK_STATS_ENABLED", "YES")
+    if (plan.get("count_plan") or plan).get("columns") == "pressure":
+        gdal.SetConfigOption("CPL_VSIL_CURL_CACHE_SIZE", str(PRESSURE_CURL_CACHE))
     {"count": run_count, "check": run_check, "load": run_load}[plan["mode"]](plan, work)
 
 
@@ -711,7 +748,7 @@ order by b.id
 
 
 def run_name(pilot: bool) -> str:
-    return "ledger-001-pilot" if pilot else "ledger-001"
+    return f"{KIND}-001-pilot" if pilot else f"{KIND}-001"
 
 
 def work_dir(pilot: bool) -> Path:
@@ -809,7 +846,7 @@ def count_plan(pilot: bool) -> dict:
     groups = plan_groups(rows, 1 if pilot else TASKS)
     stamp = datetime.now(timezone.utc)
     plan = {
-        "mode": "count", "run": run_name(pilot), "pilot": pilot,
+        "mode": "count", "run": run_name(pilot), "pilot": pilot, "columns": KIND,
         "job": f"{run_name(pilot)}-count-{stamp:%Y%m%d%H%M}",
         "submitted": stamp.isoformat(timespec="seconds"),
         "code": code_commit(), "selection": selection, "groups": groups,
@@ -839,7 +876,7 @@ def command_submit(pilot: bool, approved: bool, check: bool, load: bool, only: l
         rows = json.loads((folder / "boundaries.json").read_text())
         stamp = datetime.now(timezone.utc)
         name = f"{run_name(pilot)}-check-{stamp:%Y%m%d%H%M}"
-        plan = {"mode": "check", "run": run_name(pilot), "pilot": pilot, "check_name": name,
+        plan = {"mode": "check", "run": run_name(pilot), "pilot": pilot, "columns": KIND, "check_name": name,
                 "check": check_places(rows, pilot)}
         (folder / "check-plan.json").write_text(json.dumps(plan, indent=1) + "\n")
         print(f"job {name}: {len(plan['check']['direct'])} direct counts, {len(plan['check']['rim_pass'])} rim passes")
@@ -887,6 +924,7 @@ def command_records(pilot: bool) -> dict:
         "seconds_max": max((r["seconds"] for r in records.values()), default=0),
         "peak_memory_bytes_max": max((r["peak_memory_bytes"] for r in records.values()), default=0),
         "rim_pixels": sum(r["rim_pixels"] for r in records.values()),
+        "bytes_read": sum(r.get("bytes_read", 0) for r in records.values()),
     }
     print(json.dumps(summary, indent=1))
     return summary
@@ -905,13 +943,20 @@ def local_counts(plan: dict) -> dict:
     folder = work_dir(plan["pilot"]) / "counts"
     folder.mkdir(parents=True, exist_ok=True)
     gcs.gcloud(["storage", "cp", f"{run_prefix(plan)}counts/*.parquet", str(folder)])
-    order = {c.id: [n for n, _ in c.bands] for c in ledger.all_columns()}
-    out: dict = {}
+    order = {c.id: [n for n, _ in c.bands] for c in columns_of(plan)}
+    out: dict = {bid: {cid: [0.0] * len(names) for cid, names in order.items()} for bid in counted_ids(plan)}
     for path in sorted(folder.glob("*.parquet")):
         t = read_parquet(path).to_pydict()
         for bid, cid, band, value in zip(t["boundary_id"], t["column"], t["band"], t["value"]):
             out.setdefault(bid, {}).setdefault(cid, [0.0] * len(order[cid]))[order[cid].index(band)] = value
     return out
+
+
+def counted_ids(plan: dict) -> set[str]:
+    """The boundaries the run counted: a pressure run stores no row for a zero, so a counted place may have none."""
+    records = _fetch_records(plan, work_dir(plan["pilot"]) / "groups")
+    failed = {i["boundary_id"] for r in records.values() for i in r["issues"]}
+    return {bid for ids in plan["groups"] for bid in ids if bid not in failed}
 
 
 def compare_check(plan: dict, counts: dict) -> list[dict]:
@@ -932,9 +977,27 @@ def compare_check(plan: dict, counts: dict) -> list[dict]:
     return bad
 
 
+def pressure_pilotcheck(plan: dict, counts: dict) -> None:
+    """The direct counts and rim passes, and each place's classes summing to the same area in every year."""
+    uneven = []
+    for bid, by_col in counts.items():
+        totals = [sum(by_col[f"pressure-{y}-v1"]) for y in PRESSURE_YEARS]
+        if not all(ledger.agrees(t, totals[0]) for t in totals):
+            uneven.append({"boundary_id": bid, "totals": totals})
+    rows = sum(1 for by_col in counts.values() for vals in by_col.values() for v in vals if v)
+    cells = sum(len(vals) for by_col in counts.values() for vals in by_col.values())
+    summary = {"boundaries": len(counts), "rows": rows, "rows_if_zeros_kept": cells, "uneven_years": uneven,
+               "check_failures": compare_check(plan, counts), "records": command_records(True)}
+    (work_dir(True) / "pilotcheck.json").write_text(json.dumps(summary, indent=1) + "\n")
+    print(json.dumps({k: (len(v) if k in ("uneven_years", "check_failures") else v) for k, v in summary.items()
+                      if k != "records"}, indent=1))
+
+
 def command_pilotcheck() -> None:
     plan = count_plan(True)
     counts = local_counts(plan)
+    if plan.get("columns") == "pressure":
+        return pressure_pilotcheck(plan, counts)
     rows_each = {len([v for vals in by_col.values() for v in vals]) for by_col in counts.values()}
     # Cropland 2024 against the corrected counts of the ledger sample, where the boundary is the one it counted.
     sample = json.loads((ledger.DATA / "results" / "cropland.json").read_text())["corrected-0.01"]["places"]
@@ -969,6 +1032,8 @@ def command_check() -> None:
 
 def command_collect() -> None:
     """covers.json: the boundaries the covers hold, with the file of each, so a later run skips them."""
+    if KIND != "ledger":
+        raise SystemExit("only the ledger run writes covers")
     plan = count_plan(False)
     records = _fetch_records(plan, work_dir(False) / "groups")
     if len(records) != len(plan["groups"]):
@@ -993,6 +1058,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("select", "submit", "run", "records", "pilotcheck", "check", "collect"))
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--columns", choices=sorted(COLUMN_SETS), default="ledger", help="the ledger run, or task 07's pressure run")
     parser.add_argument("--approved", action="store_true")
     parser.add_argument("--check", action="store_true", help="submit: the direct counts of the check places")
     parser.add_argument("--load", action="store_true", help="submit: the rows into the hosted database")
@@ -1001,6 +1067,8 @@ def main() -> None:
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--recipe", type=Path)  # the shared bootstrap's layout; not used
     args = parser.parse_args()
+    global KIND
+    KIND = args.columns
     if args.command == "select":
         command_select(args.pilot)
     elif args.command == "submit":
