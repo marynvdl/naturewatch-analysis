@@ -368,3 +368,7 @@ Both succeeded on 23 December 2026: the count ran 399 s (355 s counting), the ch
 **Shared read.** Code 07a6625 reads each rim window once for all 11 years, through one block VRT of the whole sprout and one file handle a thread (`YearsReader`), and sums every year's classes from that read; the interior still comes from each year's tally. The GDAL cache is 1 GB and the `/vsicurl/` cache 256 MB for a pressure run. The first pilot's counts and record were deleted from scratch, kept locally in `data/ledger-run/pressure-001-pilot/first/`, and its check results kept.
 
 - `pressure-001-pilot-count-202612230813`: the 941 places again, into the same prefix.
+
+It succeeded: 268 s, 224.5 s counting (355 s before). Peak memory 4.96 GB (7.59 GB before). Read 506,042,263 bytes (700,502,192 before). `pilotcheck --columns pressure` passed again: 941 places, no issues, 59,499 rows, the 24 checked places agree, every place's years sum to the same area. Against the first pilot's counts: the same 59,499 keys, values within 1.6e-11 km².
+
+**Scaled to the full run** by perimeter (167 times): about 10.4 task-hours, about $0.6 with start-up; about 85 GB read, about $1.6; **about $2.2**, over the $0.8–1.5 in the task file.
