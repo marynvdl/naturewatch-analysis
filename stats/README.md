@@ -386,3 +386,9 @@ It succeeded in 5,203 s, all 64 tasks, no retries needed: 50,990 of 50,990 bound
 - **Database, 23 December 2026:** 6.57 GB in all; `place_stats` 2.39 GB for 4,438,866 rows, 563 bytes a row. The 3.67 million rows add about 2.1 GB, to about 8.6 GB.
 
 **Check, 23 December 2026.** `pressure-001-check-202612231003` (direct counts only; the pilot's rim passes agreed, and an ecoregion's rim read once a year costs about $0.2) ran 145 s. `check --columns pressure`: the 20 places agree in every year and class. Over all 50,990 places, a place's classes sum to the same area in all 11 years within 3.3e-6 of it (the largest spread 0.30 km², float32 tallies). 27 counted places have no rows: their ground is wholly outside Hansen's land and water.
+
+### Load
+
+The app migration `20261223120000_dominant_pressure.sql` was applied to the hosted database on 23 December 2026 (`supabase db push --linked`, dry run first): 11 sprouts, 154 sprout sources, 14 stats. `pressure-001-load-202612231017`, one task, then writes the 3,666,770 rows in one transaction, one stat run a year, and selects the 14 stats in each year.
+
+Status: `gcloud batch jobs describe pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Its log ends with the runs, rows written and rows stored.
