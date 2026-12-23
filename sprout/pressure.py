@@ -23,6 +23,8 @@ water or Old-growth from Hansen's datamask, or nodata (255) where the datamask h
   python sprout/pressure.py pilotcheck                 the pilot against the laptop windows, and its records
   python sprout/pressure.py submit [--approved]        every block
   python sprout/pressure.py records [--pilot]          totals of the block records, with the bytes each block read
+  python sprout/pressure.py collect                    the sprout VRT and STAC, and each year's tally VRT and tally.json
+  python sprout/pressure.py fullcheck                  the windows through the published VRTs against the laptop windows
 """
 from __future__ import annotations
 
@@ -773,10 +775,143 @@ def command_pilotcheck() -> dict:
     (WORK / "pilotcheck.json").write_text(json.dumps(out, indent=1) + "\n")
     return out
 
+# ---- collect: the sprout VRT and STAC, each year's tally VRT and tally.json --------
+
+
+def sprout_vrt_text(records: list[dict]) -> str:
+    """One band a year over the global grid, from the blocks with a COG. Elsewhere reads nodata."""
+    width, height = round(360 / ledger.PIXEL), round(180 / ledger.PIXEL)
+    classes = gcs.xml_escape(json.dumps({str(CODE[n]): n for n in NAMES}))
+    lines = [f'<VRTDataset rasterXSize="{width}" rasterYSize="{height}">',
+             f'  <SRS dataAxisToSRSAxisMapping="2,1">{gcs.xml_escape(ledger.corrections.wgs84().ExportToWkt())}</SRS>',
+             f"  <GeoTransform>{ledger.ORIGIN_X}, {ledger.PIXEL}, 0, {ledger.ORIGIN_Y}, 0, {-ledger.PIXEL}</GeoTransform>",
+             f'  <Metadata>\n    <MDI key="version">{RECIPE["sprout"]["id"]}</MDI>\n    <MDI key="classes">{classes}</MDI>\n  </Metadata>']
+    for index, year in enumerate(YEARS, start=1):
+        lines += [f'  <VRTRasterBand dataType="Byte" band="{index}">', f"    <Description>{year}</Description>",
+                  f"    <NoDataValue>{NODATA}</NoDataValue>"]
+        for r in records:
+            x = round((r["transform"][0] - ledger.ORIGIN_X) / ledger.PIXEL)
+            y = round((ledger.ORIGIN_Y - r["transform"][3]) / ledger.PIXEL)
+            lines += ["    <ComplexSource>",
+                      f'      <SourceFilename relativeToVRT="1">blocks/{r["block"]}.tif</SourceFilename>',
+                      f"      <SourceBand>{index}</SourceBand>",
+                      f'      <SrcRect xOff="0" yOff="0" xSize="{r["width"]}" ySize="{r["height"]}"/>',
+                      f'      <DstRect xOff="{x}" yOff="{y}" xSize="{r["width"]}" ySize="{r["height"]}"/>',
+                      f"      <NODATA>{NODATA}</NODATA>",
+                      "    </ComplexSource>"]
+        lines.append("  </VRTRasterBand>")
+    lines.append("</VRTDataset>")
+    return "\n".join(lines) + "\n"
+
+
+def stac_documents(records: list[dict]) -> tuple[dict, dict]:
+    sprout = RECIPE["sprout"]
+    start, end = f"{FIRST}-01-01T00:00:00Z", f"{LAST}-12-31T23:59:59Z"
+    bbox = [-180.0, -90.0, 180.0, 90.0]
+    item_name = f"{sprout['id']}.json"
+    links = [{"rel": "root", "href": "./collection.json", "type": "application/json"}]
+    description = (f"Generated from cookbook/recipes/{RECIPE['id']}.yaml: the dominant pressure on each pixel in each year, "
+                   f"one band a year, {FIRST} to {LAST}. The lowest class code present wins.")
+    collection = {
+        "stac_version": "1.0.0", "type": "Collection", "id": sprout["id"], "title": RECIPE["title"],
+        "description": description, "license": "various",
+        "extent": {"spatial": {"bbox": [bbox]}, "temporal": {"interval": [[start, end]]}},
+        "links": [*links, {"rel": "self", "href": "./collection.json", "type": "application/json"},
+                  {"rel": "item", "href": f"./{item_name}", "type": "application/json"}],
+    }
+    classes = [{"value": CODE[n], "name": n} for n in NAMES]
+    item = {
+        "stac_version": "1.0.0", "type": "Feature",
+        "stac_extensions": ["https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+                            "https://stac-extensions.github.io/classification/v1.1.0/schema.json"],
+        "id": sprout["id"], "collection": sprout["id"], "bbox": bbox,
+        "geometry": {"type": "Polygon", "coordinates": [[[-180, -90], [180, -90], [180, 90], [-180, 90], [-180, -90]]]},
+        "properties": {"datetime": None, "start_datetime": start, "end_datetime": end, "title": RECIPE["title"]},
+        "assets": {
+            "data": {
+                "href": gcs.gs_join(sprout["path"], sprout["vrt"]), "type": gcs.VRT_TYPE, "roles": ["data"], "title": RECIPE["title"],
+                "raster:bands": [{"name": str(year), "data_type": "uint8", "nodata": NODATA,
+                                  "spatial_resolution": float(RECIPE["grid"]["pixel_size_deg"]),
+                                  "classification:classes": classes} for year in YEARS],
+            },
+            **{f"block-{r['block']}": {"href": sprout_object(r["block"], "tif", False), "type": gcs.COG_TYPE, "roles": ["data"]}
+               for r in records if r["bytes"]},
+        },
+        "links": [*links, {"rel": "collection", "href": "./collection.json", "type": "application/json"},
+                  {"rel": "self", "href": f"./{item_name}", "type": "application/json"}],
+    }
+    return collection, item
+
+
+def command_collect() -> None:
+    plan = json.loads((WORK / "plan.json").read_text())
+    if plan["pilot"]:
+        raise SystemExit("the last plan was a pilot")
+    blocks = [b for g in plan["groups"] for b in g]
+    records = fetch_records(False)
+    missing = [b for b in blocks if b not in records]
+    if missing:
+        raise SystemExit(f"{len(missing)} blocks have no record, for example {missing[0]}")
+    with_data = [records[b] for b in blocks if records[b]["bytes"]]
+    out = WORK / "collect" / RECIPE["sprout"]["id"]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / RECIPE["sprout"]["vrt"]).write_text(sprout_vrt_text(with_data))
+    collection, item = stac_documents(with_data)
+    (out / "collection.json").write_text(json.dumps(collection, indent=2) + "\n")
+    (out / f"{RECIPE['sprout']['id']}.json").write_text(json.dumps(item, indent=2) + "\n")
+    for path in sorted(out.iterdir()):
+        gcs.upload_with_gcloud(path, gcs.gs_join(RECIPE["sprout"]["path"], path.name))
+    print(f"{RECIPE['sprout']['vrt']}: {len(with_data)} of {len(blocks)} blocks with data", flush=True)
+    for year in YEARS:
+        column = ledger.pressure_column(year)
+        prefix = tallies.column_prefix(column.id, False)
+        found = batch.fetch_records(gcs.gs_join(prefix, "blocks/"), WORK / "records" / "tallies" / column.id)
+        missing = [b for b in blocks if b not in found]
+        if missing:
+            raise SystemExit(f"{column.id}: {len(missing)} blocks have no record, for example {missing[0]}")
+        here = sorted(b for b in blocks if found[b]["bytes"])
+        body = tallies.manifest(column, blocks, found, plan["code"], None)
+        body["bands"] = [{"name": n, "sums": f"km2 of pixels whose dominant pressure in {year} is {n}"} for n in NAMES]
+        body["sprout"] = gcs.gs_join(RECIPE["sprout"]["path"], RECIPE["sprout"]["vrt"])
+        folder = WORK / "collect" / column.id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{column.id}.vrt").write_text(tallies.tally_vrt_text(column, here))
+        (folder / "tally.json").write_text(json.dumps(body, indent=1) + "\n")
+        for path in sorted(folder.iterdir()):
+            gcs.upload_with_gcloud(path, prefix + path.name)
+        print(f"{column.id}: {len(here)} of {len(blocks)} blocks with data, {body['bytes']:,} bytes", flush=True)
+
+
+def command_fullcheck() -> dict:
+    """Each window read through the published VRTs against the laptop window of the sample."""
+    ledger.authorize()
+    gdal.SetConfigOption("GDAL_HTTP_MAX_RETRY", "5")
+    vrt = gcs.gs_to_vsi(gcs.gs_join(RECIPE["sprout"]["path"], RECIPE["sprout"]["vrt"]))
+    out = {"windows": {}}
+    for window in ledger.WINDOWS:
+        ds = gdal.BuildVRT("", [vrt], outputBounds=window.bounds, xRes=ledger.PIXEL, yRes=ledger.PIXEL)
+        got = ds.ReadAsArray()
+        ds = gdal.Open(str(SAMPLE / window.name / f"{RECIPE['sprout']['id']}.tif"))
+        want = ds.ReadAsArray()
+        ds = None
+        row = {"pixels": int(want.size), "sprout_differ": int((got != want).sum()), "tally_differ": 0}
+        for year in YEARS:
+            column = ledger.pressure_column(year)
+            path = gcs.gs_to_vsi(tallies.column_prefix(column.id, False) + f"{column.id}.vrt")
+            cells = tallies.read_cells([path], window.bounds, len(NAMES))
+            ds = gdal.Open(str(SAMPLE / window.name / f"{column.id}-tally.tif"))
+            local = ds.ReadAsArray().astype(np.float64).reshape(cells.shape)
+            ds = None
+            row["tally_differ"] += int((~np.vectorize(ledger.agrees)(cells, local)).sum())
+        out["windows"][window.name] = row
+        print(window.name, json.dumps(row), flush=True)
+    (WORK / "fullcheck.json").write_text(json.dumps(out, indent=1) + "\n")
+    return out
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("window", "check", "submit", "run", "records", "pilotcheck"))
+    parser.add_argument("command", choices=("window", "check", "submit", "run", "records", "pilotcheck", "collect", "fullcheck"))
     parser.add_argument("names", nargs="*")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--approved", action="store_true")
@@ -793,6 +928,10 @@ def main() -> None:
         return command_records(args.pilot) and None
     if args.command == "pilotcheck":
         return command_pilotcheck() and None
+    if args.command == "collect":
+        return command_collect()
+    if args.command == "fullcheck":
+        return command_fullcheck() and None
     for name in args.names:
         if args.command == "window":
             result = command_window(name)

@@ -170,3 +170,14 @@ def test_dam_record_blocks_are_named_by_their_south_west_corner():
     assert dams.record_block(-10, 0) == "00N_010W"
     near = dams.record_blocks_near((31.0, -26.0, 32.0, -25.0))
     assert "30S_030E" in near and "20S_030E" in near and "40S_030E" in near and len(near) == 9
+
+
+def test_sprout_vrt_places_blocks():
+    from osgeo import gdal
+    record = {"block": "E030S20", "bytes": 1, "width": 40000, "height": 40000,
+              "transform": [30.0, p.ledger.PIXEL, 0, -20.0, 0, -p.ledger.PIXEL]}
+    ds = gdal.Open(p.sprout_vrt_text([record]))
+    assert ds.RasterCount == len(p.YEARS)
+    assert ds.GetRasterBand(1).GetDescription() == "2015"
+    assert ds.GetRasterBand(11).GetNoDataValue() == p.NODATA
+    assert "<DstRect xOff=\"840000\" yOff=\"440000\"" in p.sprout_vrt_text([record])
