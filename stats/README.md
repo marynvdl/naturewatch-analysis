@@ -392,3 +392,5 @@ It succeeded in 5,203 s, all 64 tasks, no retries needed: 50,990 of 50,990 bound
 The app migration `20261223120000_dominant_pressure.sql` was applied to the hosted database on 23 December 2026 (`supabase db push --linked`, dry run first): 11 sprouts, 154 sprout sources, 14 stats. `pressure-001-load-202612231017`, one task, then writes the 3,666,770 rows in one transaction, one stat run a year, and selects the 14 stats in each year.
 
 Status: `gcloud batch jobs describe pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-load-202612231017 --location=europe-west1 --project=nature-watch-387210`. Its log ends with the runs, rows written and rows stored.
+
+It succeeded in 3,096 s. In the hosted database: 11 stat runs `succeeded`, each over 50,990 boundaries, with 332,118 (2015) to 335,548 (2025) rows, 3,666,770 in all, as written; no issues; 154 selections (14 stats × 11 years). The database went from 6.57 GB to 8.72 GB, `place_stats` from 2.39 GB to 4.54 GB.
