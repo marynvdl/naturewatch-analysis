@@ -378,3 +378,9 @@ It succeeded: 268 s, 224.5 s counting (355 s before). Peak memory 4.96 GB (7.59 
 `pressure-001-count-202612230828`, code e906a5a, submitted 23 December 2026: the 50,990 boundaries of the current selection (selected again that day) in 64 groups, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-001/`. Spot `n2-highmem-2` (16 GB), since task 05's large ecoregion rims needed it, 8 at a time; each task at most an hour and one retry. Expected about $2.2–2.3.
 
 Status: `gcloud batch jobs describe pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete pressure-001-count-202612230828 --location=europe-west1 --project=nature-watch-387210`. A group that fails: `submit --columns pressure --groups <i,…> --approved`; a group with a record is skipped. Then `records --columns pressure`.
+
+It succeeded in 5,203 s, all 64 tasks, no retries needed: 50,990 of 50,990 boundaries counted, no issues. 3,666,770 rows; counts 14.8 MB. 35,509 task-seconds, the longest group 1,622 s; peak memory 11.4 GB of the 16 GB. Rim 22.7 billion pixels.
+
+- **Read 179,989,684,241 bytes**, about twice the 85 GB scaled from the pilot. The rim was 205 times the pilot's, not 167, and read 7.9 bytes a rim pixel against the pilot's 4.6: the pilot's South African places sit close together and share tiles; the rest of the world's places mostly do not.
+- **Cost:** about 15 machine-hours of spot `n2-highmem-2` with start-up, $0.7–1.0; reads $3.35; **about $4.1–4.4**, against the $2.2–2.3 expected.
+- **Database, 23 December 2026:** 6.57 GB in all; `place_stats` 2.39 GB for 4,438,866 rows, 563 bytes a row. The 3.67 million rows add about 2.1 GB, to about 8.6 GB.
