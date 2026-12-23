@@ -364,3 +364,7 @@ Both succeeded on 23 December 2026: the count ran 399 s (355 s counting), the ch
 - **`pilotcheck --columns pressure`.** The 24 checked places (20 direct counts, 5 rim passes) agree in every year and class. Every place's classes sum to the same area in all 11 years.
 - **Memory.** Peak 7.59 GB, over the task's 7,000 MiB and near the machine's 8 GB; task 05's pilot peaked at 4.46 GB. The 1 GB `/vsicurl/` cache and the 11 handles on one pixel-interleaved sprout added the difference.
 - **Scaled to the full run** by perimeter (167 times the pilot): about 16.5 task-hours, about $0.9 with start-up; about 117 GB read, about $2.2; **about $3.1**, over the $0.8–1.5 estimated in the task file. About 3.2 million rows.
+
+**Shared read.** Code 07a6625 reads each rim window once for all 11 years, through one block VRT of the whole sprout and one file handle a thread (`YearsReader`), and sums every year's classes from that read; the interior still comes from each year's tally. The GDAL cache is 1 GB and the `/vsicurl/` cache 256 MB for a pressure run. The first pilot's counts and record were deleted from scratch, kept locally in `data/ledger-run/pressure-001-pilot/first/`, and its check results kept.
+
+- `pressure-001-pilot-count-202612230813`: the 941 places again, into the same prefix.
