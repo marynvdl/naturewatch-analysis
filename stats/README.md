@@ -480,3 +480,9 @@ All four succeeded on 24 December 2026:
 | Storage | 0.8 MB of covers, index and counts |
 
 The reads were 1.75 times the 4.95 GB scaled from the ledger pilot, within the 1–2 times allowed. The ledger check's rim passes read most of the 3 GiB after 09:35.
+
+### Load of the sweep
+
+Approved by the user on 24 December 2026. `ledger-002-load-202612241126` ran 143 s and `pressure-002-load-202612241132` ran 55 s, both succeeded. Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Each load is one transaction, so a cancelled load (`gcloud batch jobs delete <job> ...`) leaves nothing.
+
+The hosted database holds 21 ledger runs with 87 rows for each of the 148 boundaries (12,876), and 11 pressure runs with 5,400 rows for 147 boundaries. Transantarctic Mountains tundra has no non-zero pressure class. A boundary's pressure classes sum to the same area in each year, to 2e-9. The selections stayed as they were. `place_crops_percent` was refreshed and holds the 147 contributed units. As `anon`, two `place_window` calls took 3.1 s cold after the refresh and 0.8 s warm, with 37,449 units.
