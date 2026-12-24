@@ -398,3 +398,93 @@ It succeeded in 3,096 s. In the hosted database: 11 stat runs `succeeded`, each 
 Since Stats Ledger task 10 a pressure load ends by calling `refresh_place_intact_percent()`, as the ledger load calls `refresh_place_crops_percent()`: the places list reads each place's Intact percent from that materialized view (app migration `20261224110000_intact_filter.sql`). The load above ran before it; the migration built the view.
 
 The pilot's scratch objects under `scratch/ledger-run/pressure-001-pilot/` were deleted on 23 December 2026. The full run's counts and group records stay under `scratch/ledger-run/pressure-001/`.
+
+## Sweep (Central African Units task 03)
+
+`--sweep` runs the same commands as run `<columns>-002`: the boundaries the first run would select that `covers.json` does not hold yet. The pressure sweep counts the ledger sweep's boundaries. A sweep plan has one task for every 300 of `boundary_weight`, at most 8. Its check takes 20 direct counts and the rim pass of the 5 largest, as a pilot's does. `collect --sweep` adds its boundaries to `covers.json` and keeps every entry there. A sweep's load leaves the selections as they are, since it counts with the selected sprouts and method.
+
+```bash
+python stats/run.py select --sweep [--pilot] [--columns pressure]
+python stats/run.py submit --sweep [--pilot] [--check] [--columns pressure] --approved
+python stats/run.py pilotcheck --sweep [--columns pressure]
+python stats/run.py collect --sweep
+python stats/run.py submit --sweep --load [--columns pressure] --approved
+```
+
+**Selection, 24 December 2026:** 148 boundaries, about 72,300 km of perimeter. They are the 141 `car-sdat-2026` and 6 `ssd-nuf-nord-ubangi` units of Central African Units task 02, and the Transantarctic Mountains tundra, task 05's one issue. `covers.json` held 50,989. The pilot is the 6 Nord-Ubangi units (4,179 km).
+
+### Pilot
+
+Code 2300928, submitted 24 December 2026:
+
+- `ledger-002-pilot-count-202612240905` and `ledger-002-pilot-check-202612240907`, into `gs://nature-watch-bucket/scratch/ledger-run/ledger-002-pilot/`.
+- `pressure-002-pilot-count-202612240910` and `pressure-002-pilot-check-202612240912`, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-002-pilot/`.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `pilotcheck --sweep` and `records --sweep --pilot` for each column set.
+
+All four succeeded on 24 December 2026.
+
+| | Ledger | Pressure |
+|---|---|---|
+| Count job | 71 s, counting 31.5 s | 59 s, counting 11.3 s |
+| Boundaries | 6 of 6, no issues, 87 rows each (522) | 6 of 6, no issues, 282 non-zero rows |
+| Read (group record) | 285,868,935 bytes | 59,064,698 bytes |
+| Peak memory | 2.76 GB | 1.60 GB |
+| Rim | 7,201,600 pixels | the same |
+| Check job | 136 s | 108 s |
+| `pilotcheck --sweep` | 6 direct counts and 5 rim passes agree in every column and band | the same; every place's classes sum to the same area in all 11 years |
+
+A sweep's `pilotcheck` skips the South Africa cropland comparison: its places are not in that sample.
+
+**Price of the full sweep.** 72,312 km of perimeter is 17.3 times the pilot's 4,179 km. A world run reads about twice what a pilot scales to (task 07), so the reads are given from 1 to 2 times the scaled bytes:
+
+- **Ledger reads:** 285.9 MB × 17.3 = 4.95 GB, so 4.6–9.2 GiB at $0.02 a GiB, about **$0.09–0.18**.
+- **Pressure reads:** 59.1 MB × 17.3 = 1.02 GB, so 0.95–1.9 GiB, about **$0.02–0.04**.
+- **Machines:** counting 31.5 s × 17.3 = 545 s and 11.3 s × 17.3 = 196 s. Each sweep is one task (weight 250) on spot `n2-highmem-2`, `maxRunDuration` 1,800 s, one retry, because Transantarctic Mountains tundra is an ecoregion. With start-up and the two checks, under 1 machine-hour, **under $0.05**.
+- **Checks:** the ledger check reads the 5 largest rims again for each column, and the pressure check makes direct counts only. About **$0.02–0.05**.
+- **In all: about $0.20–0.30.** Covers and index add about 0.3 MB of storage.
+
+The user approved the full sweep, up to about $0.30, on 24 December 2026.
+
+### Full sweep
+
+Code e8077c2, submitted 24 December 2026: the 148 boundaries, one task each, spot `n2-highmem-2`, `maxRunDuration` 1,800 s, one retry.
+
+- `ledger-002-count-202612240920`: counts into `gs://nature-watch-bucket/scratch/ledger-run/ledger-002/`, covers and index into `gs://nature-watch-bucket/covers/0.01/v1/` (`ledger-002-g0000`).
+- `pressure-002-count-202612240923`: counts into `gs://nature-watch-bucket/scratch/ledger-run/pressure-002/`. It writes no covers.
+- `ledger-002-check-202612240926`: 20 direct counts and the rim pass of the 5 largest.
+- `pressure-002-check-202612240928`: 20 direct counts.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `records --sweep` and `check --sweep` for each column set, and `collect --sweep`.
+
+All four succeeded on 24 December 2026:
+
+| | Ledger | Pressure |
+|---|---|---|
+| Count job | 984 s, counting 715.5 s | 282 s, counting 243.5 s |
+| Boundaries | 148 of 148, no issues, 87 rows each (12,876) | 148 of 148, no issues, 5,400 non-zero rows |
+| Read (group record) | 8,704,811,314 bytes | 224,086,807 bytes |
+| Peak memory | 10.6 GB of the 16 GB | 7.8 GB |
+| Rim | 369,310,400 pixels | the same |
+| Stored | counts 36,842 bytes, covers 440,074, index 272,923 | counts 29,212 bytes |
+| Check job | 1,637 s | 210 s |
+| `check --sweep` | the 20 direct counts and 5 rim passes agree | the 20 direct counts agree |
+
+`collect --sweep` brought `covers.json` to 51,137 boundaries, 148 of them from `ledger-002`.
+
+### Cost of the sweep
+
+| | |
+| --- | --- |
+| Reads | 12.29 GiB sent by `nature-watch-bucket` between 09:00 and 10:05 UTC on 24 December 2026, by `network/sent_bytes_count` in Cloud Monitoring: about 0.7 GiB for the pilots (09:05–09:25) and about 11.6 GiB for the full sweep and its checks. At $0.02 a GiB, about $0.25 |
+| Machines | The full sweep's four jobs ran 3,113 s, about 0.9 machine-hours of spot `n2-highmem-2`, and the pilots about 0.1. About $0.03–0.05 |
+| In all | **About $0.28–0.30**, against the $0.20–0.30 approved. Rates as in the task 03 estimate, not a billing export |
+| Storage | 0.8 MB of covers, index and counts |
+
+The reads were 1.75 times the 4.95 GB scaled from the ledger pilot, within the 1–2 times allowed. The ledger check's rim passes read most of the 3 GiB after 09:35.
+
+### Load of the sweep
+
+Approved by the user on 24 December 2026. `ledger-002-load-202612241126` ran 143 s and `pressure-002-load-202612241132` ran 55 s, both succeeded. Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Each load is one transaction, so a cancelled load (`gcloud batch jobs delete <job> ...`) leaves nothing.
+
+The hosted database holds 21 ledger runs with 87 rows for each of the 148 boundaries (12,876), and 11 pressure runs with 5,400 rows for 147 boundaries. Transantarctic Mountains tundra has no non-zero pressure class. A boundary's pressure classes sum to the same area in each year, to 2e-9. The selections stayed as they were. `place_crops_percent` was refreshed and holds the 147 contributed units. As `anon`, two `place_window` calls took 3.1 s cold after the refresh and 0.8 s warm, with 37,449 units.
