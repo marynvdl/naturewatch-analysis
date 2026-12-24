@@ -735,6 +735,18 @@ update public.stat_runs set status = %s, finished_at = now() where id = any(%s::
 """
 
 
+# The list reads a materialized copy, one row a place, of what each load changes: the
+# 2024 cropland percent for the ledger, the Intact percent for the dominant pressure.
+REFRESH_SQL = {
+    "ledger": "select public.refresh_place_crops_percent()",
+    "pressure": "select public.refresh_place_intact_percent()",
+}
+
+
+def refresh_sql(columns: str) -> str:
+    return REFRESH_SQL[columns]
+
+
 def read_counts(plan: dict, name: str, work: Path):
     local = work / f"counts-{name}.parquet"
     gcs.vsi_copy(gcs.gs_to_vsi(f"{run_prefix(plan)}counts/{name}.parquet"), str(local))
@@ -799,9 +811,7 @@ def run_load(plan: dict, work: Path) -> None:
                 if count_plan.get("columns", "ledger") == "ledger":
                     conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
             conn.execute(FINISH_SQL, ("partial" if issues else "succeeded", list(runs.values())))
-            if count_plan.get("columns", "ledger") == "ledger":
-                # The list reads a materialized copy of the 2024 cropland percent.
-                conn.execute("select public.refresh_place_crops_percent()")
+            conn.execute(refresh_sql(count_plan.get("columns", "ledger")))
         stored = conn.execute("select count(*) as n from public.place_stats where stat_run_id = any(%s::uuid[])",
                               (list(runs.values()),)).fetchone()["n"]
     print(json.dumps({"runs": runs, "rows": written, "stored": stored, "issues": len(issues),

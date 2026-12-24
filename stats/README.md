@@ -395,6 +395,8 @@ Status: `gcloud batch jobs describe pressure-001-load-202612231017 --location=eu
 
 It succeeded in 3,096 s. In the hosted database: 11 stat runs `succeeded`, each over 50,990 boundaries, with 332,118 (2015) to 335,548 (2025) rows, 3,666,770 in all, as written; no issues; 154 selections (14 stats × 11 years). The database went from 6.57 GB to 8.72 GB, `place_stats` from 2.39 GB to 4.54 GB.
 
+Since Stats Ledger task 10 a pressure load ends by calling `refresh_place_intact_percent()`, as the ledger load calls `refresh_place_crops_percent()`: the places list reads each place's Intact percent from that materialized view (app migration `20261224110000_intact_filter.sql`). The load above ran before it; the migration built the view.
+
 The pilot's scratch objects under `scratch/ledger-run/pressure-001-pilot/` were deleted on 23 December 2026. The full run's counts and group records stay under `scratch/ledger-run/pressure-001/`.
 
 ## Sweep (Central African Units task 03)

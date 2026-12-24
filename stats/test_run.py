@@ -249,6 +249,12 @@ def test_a_rerun_keeps_each_group_name(monkeypatch):
     assert int(run.RERUN_SHAPE["memory_mib"]) > int(run.SHAPE["memory_mib"])
 
 
+def test_each_load_refreshes_the_list_copy_of_its_columns():
+    assert run.refresh_sql("ledger") == "select public.refresh_place_crops_percent()"
+    assert run.refresh_sql("pressure") == "select public.refresh_place_intact_percent()"
+    assert set(run.REFRESH_SQL) == set(run.COLUMN_SETS)
+
+
 def test_pressure_stats():
     assert run.stat_of("pressure-2015-v1", "tree_loss") == ("dominant_tree_loss_area", 2015)
     assert run.stat_of("pressure-2025-v1", "none") == ("dominant_none_area", 2025)
