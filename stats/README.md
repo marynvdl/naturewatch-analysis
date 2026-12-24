@@ -396,3 +396,26 @@ Status: `gcloud batch jobs describe pressure-001-load-202612231017 --location=eu
 It succeeded in 3,096 s. In the hosted database: 11 stat runs `succeeded`, each over 50,990 boundaries, with 332,118 (2015) to 335,548 (2025) rows, 3,666,770 in all, as written; no issues; 154 selections (14 stats × 11 years). The database went from 6.57 GB to 8.72 GB, `place_stats` from 2.39 GB to 4.54 GB.
 
 The pilot's scratch objects under `scratch/ledger-run/pressure-001-pilot/` were deleted on 23 December 2026. The full run's counts and group records stay under `scratch/ledger-run/pressure-001/`.
+
+## Sweep (Central African Units task 03)
+
+`--sweep` runs the same commands as run `<columns>-002`: the boundaries the first run would select that `covers.json` does not hold yet. The pressure sweep counts the ledger sweep's boundaries. A sweep plan has one task for every 300 of `boundary_weight`, at most 8. Its check takes 20 direct counts and the rim pass of the 5 largest, as a pilot's does. `collect --sweep` adds its boundaries to `covers.json` and keeps every entry there. A sweep's load leaves the selections as they are, since it counts with the selected sprouts and method.
+
+```bash
+python stats/run.py select --sweep [--pilot] [--columns pressure]
+python stats/run.py submit --sweep [--pilot] [--check] [--columns pressure] --approved
+python stats/run.py pilotcheck --sweep [--columns pressure]
+python stats/run.py collect --sweep
+python stats/run.py submit --sweep --load [--columns pressure] --approved
+```
+
+**Selection, 24 December 2026:** 148 boundaries, about 72,300 km of perimeter. They are the 141 `car-sdat-2026` and 6 `ssd-nuf-nord-ubangi` units of Central African Units task 02, and the Transantarctic Mountains tundra, task 05's one issue. `covers.json` held 50,989. The pilot is the 6 Nord-Ubangi units (4,179 km).
+
+### Pilot
+
+Code 2300928, submitted 24 December 2026:
+
+- `ledger-002-pilot-count-202612240905` and `ledger-002-pilot-check-202612240907`, into `gs://nature-watch-bucket/scratch/ledger-run/ledger-002-pilot/`.
+- `pressure-002-pilot-count-202612240910` and `pressure-002-pilot-check-202612240912`, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-002-pilot/`.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `pilotcheck --sweep` and `records --sweep --pilot` for each column set.
