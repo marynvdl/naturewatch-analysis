@@ -84,6 +84,8 @@ RERUN_SHAPE = {**SHAPE, "machine": "n2-highmem-2", "memory_mib": "15000"}
 # Task 05's large ecoregion rims needed 16 GB; the pressure count starts there. A group is about 10 minutes, so an
 # hour and one retry bound a runaway.
 PRESSURE_SHAPE = {**RERUN_SHAPE, "max_run_seconds": 3600, "max_retries": 1}
+# A sweep holds ecoregions too, whose rims needed 16 GB in task 05; its task is about twice the pilot-scaled time.
+SWEEP_SHAPE = {**RERUN_SHAPE, "max_run_seconds": 1800, "max_retries": 1}
 PYARROW = "pyarrow==15.0.2"  # the image's numpy is 1.26; later pyarrow wheels need numpy 2
 SHAPES_AT_ONCE = 100
 # Hansen's GeoTIFFs are strips one row high and 10 degrees wide, so any window reads whole rows. Its reads go through
@@ -1034,7 +1036,7 @@ def command_submit(pilot: bool, approved: bool, check: bool, load: bool, only: l
         submit(rerun, name, len(only), PARALLEL, approved, PRESSURE_SHAPE if KIND == "pressure" else RERUN_SHAPE)
         return
     sizes = [len(g) for g in plan["groups"]]
-    shape = PRESSURE_SHAPE if KIND == "pressure" else SHAPE
+    shape = SWEEP_SHAPE if SWEEP and not pilot else (PRESSURE_SHAPE if KIND == "pressure" else SHAPE)
     print(f"job {plan['job']}: {len(sizes)} task(s), {sum(sizes):,} boundaries, spot {shape['machine']}, "
           f"{min(len(sizes), PARALLEL)} at a time, code {plan['code'][:7]}")
     print(f"output: {run_prefix(plan)} and {covers_prefix(plan)}")
@@ -1142,8 +1144,11 @@ def command_pilotcheck() -> None:
         return pressure_pilotcheck(plan, counts)
     rows_each = {len([v for vals in by_col.values() for v in vals]) for by_col in counts.values()}
     # Cropland 2024 against the corrected counts of the ledger sample, where the boundary is the one it counted.
-    sample = json.loads((ledger.DATA / "results" / "cropland.json").read_text())["corrected-0.01"]["places"]
-    stored = {r["place_id"]: r["boundary_id"] for r in json.loads((ledger.DATA / "sa-stored.json").read_text())}
+    # A sweep's places are not in the South Africa sample: only the direct counts check it.
+    sample, stored = [], {}
+    if not plan.get("sweep"):
+        sample = json.loads((ledger.DATA / "results" / "cropland.json").read_text())["corrected-0.01"]["places"]
+        stored = {r["place_id"]: r["boundary_id"] for r in json.loads((ledger.DATA / "sa-stored.json").read_text())}
     by_place = {v["place_id"]: bid for bid, v in plan["boundaries"].items()}
     crop_bad, compared = [], 0
     for place in sample:

@@ -419,3 +419,25 @@ Code 2300928, submitted 24 December 2026:
 - `pressure-002-pilot-count-202612240910` and `pressure-002-pilot-check-202612240912`, into `gs://nature-watch-bucket/scratch/ledger-run/pressure-002-pilot/`.
 
 Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `pilotcheck --sweep` and `records --sweep --pilot` for each column set.
+
+All four succeeded on 24 December 2026.
+
+| | Ledger | Pressure |
+|---|---|---|
+| Count job | 71 s, counting 31.5 s | 59 s, counting 11.3 s |
+| Boundaries | 6 of 6, no issues, 87 rows each (522) | 6 of 6, no issues, 282 non-zero rows |
+| Read (group record) | 285,868,935 bytes | 59,064,698 bytes |
+| Peak memory | 2.76 GB | 1.60 GB |
+| Rim | 7,201,600 pixels | the same |
+| Check job | 136 s | 108 s |
+| `pilotcheck --sweep` | 6 direct counts and 5 rim passes agree in every column and band | the same; every place's classes sum to the same area in all 11 years |
+
+A sweep's `pilotcheck` skips the South Africa cropland comparison: its places are not in that sample.
+
+**Price of the full sweep.** 72,312 km of perimeter is 17.3 times the pilot's 4,179 km. A world run reads about twice what a pilot scales to (task 07), so the reads are given from 1 to 2 times the scaled bytes:
+
+- **Ledger reads:** 285.9 MB × 17.3 = 4.95 GB, so 4.6–9.2 GiB at $0.02 a GiB, about **$0.09–0.18**.
+- **Pressure reads:** 59.1 MB × 17.3 = 1.02 GB, so 0.95–1.9 GiB, about **$0.02–0.04**.
+- **Machines:** counting 31.5 s × 17.3 = 545 s and 11.3 s × 17.3 = 196 s. Each sweep is one task (weight 250) on spot `n2-highmem-2`, `maxRunDuration` 1,800 s, one retry, because Transantarctic Mountains tundra is an ecoregion. With start-up and the two checks, under 1 machine-hour, **under $0.05**.
+- **Checks:** the ledger check reads the 5 largest rims again for each column, and the pressure check makes direct counts only. About **$0.02–0.05**.
+- **In all: about $0.20–0.30.** Covers and index add about 0.3 MB of storage.
