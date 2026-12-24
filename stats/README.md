@@ -454,3 +454,29 @@ Code e8077c2, submitted 24 December 2026: the 148 boundaries, one task each, spo
 - `pressure-002-check-202612240928`: 20 direct counts.
 
 Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `records --sweep` and `check --sweep` for each column set, and `collect --sweep`.
+
+All four succeeded on 24 December 2026:
+
+| | Ledger | Pressure |
+|---|---|---|
+| Count job | 984 s, counting 715.5 s | 282 s, counting 243.5 s |
+| Boundaries | 148 of 148, no issues, 87 rows each (12,876) | 148 of 148, no issues, 5,400 non-zero rows |
+| Read (group record) | 8,704,811,314 bytes | 224,086,807 bytes |
+| Peak memory | 10.6 GB of the 16 GB | 7.8 GB |
+| Rim | 369,310,400 pixels | the same |
+| Stored | counts 36,842 bytes, covers 440,074, index 272,923 | counts 29,212 bytes |
+| Check job | 1,637 s | 210 s |
+| `check --sweep` | the 20 direct counts and 5 rim passes agree | the 20 direct counts agree |
+
+`collect --sweep` brought `covers.json` to 51,137 boundaries, 148 of them from `ledger-002`.
+
+### Cost of the sweep
+
+| | |
+| --- | --- |
+| Reads | 12.29 GiB sent by `nature-watch-bucket` between 09:00 and 10:05 UTC on 24 December 2026, by `network/sent_bytes_count` in Cloud Monitoring: about 0.7 GiB for the pilots (09:05–09:25) and about 11.6 GiB for the full sweep and its checks. At $0.02 a GiB, about $0.25 |
+| Machines | The full sweep's four jobs ran 3,113 s, about 0.9 machine-hours of spot `n2-highmem-2`, and the pilots about 0.1. About $0.03–0.05 |
+| In all | **About $0.28–0.30**, against the $0.20–0.30 approved. Rates as in the task 03 estimate, not a billing export |
+| Storage | 0.8 MB of covers, index and counts |
+
+The reads were 1.75 times the 4.95 GB scaled from the ledger pilot, within the 1–2 times allowed. The ledger check's rim passes read most of the 3 GiB after 09:35.
