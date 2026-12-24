@@ -441,3 +441,16 @@ A sweep's `pilotcheck` skips the South Africa cropland comparison: its places ar
 - **Machines:** counting 31.5 s × 17.3 = 545 s and 11.3 s × 17.3 = 196 s. Each sweep is one task (weight 250) on spot `n2-highmem-2`, `maxRunDuration` 1,800 s, one retry, because Transantarctic Mountains tundra is an ecoregion. With start-up and the two checks, under 1 machine-hour, **under $0.05**.
 - **Checks:** the ledger check reads the 5 largest rims again for each column, and the pressure check makes direct counts only. About **$0.02–0.05**.
 - **In all: about $0.20–0.30.** Covers and index add about 0.3 MB of storage.
+
+The user approved the full sweep, up to about $0.30, on 24 December 2026.
+
+### Full sweep
+
+Code e8077c2, submitted 24 December 2026: the 148 boundaries, one task each, spot `n2-highmem-2`, `maxRunDuration` 1,800 s, one retry.
+
+- `ledger-002-count-202612240920`: counts into `gs://nature-watch-bucket/scratch/ledger-run/ledger-002/`, covers and index into `gs://nature-watch-bucket/covers/0.01/v1/` (`ledger-002-g0000`).
+- `pressure-002-count-202612240923`: counts into `gs://nature-watch-bucket/scratch/ledger-run/pressure-002/`. It writes no covers.
+- `ledger-002-check-202612240926`: 20 direct counts and the rim pass of the 5 largest.
+- `pressure-002-check-202612240928`: 20 direct counts.
+
+Status: `gcloud batch jobs describe <job> --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete <job> --location=europe-west1 --project=nature-watch-387210`. Then `records --sweep` and `check --sweep` for each column set, and `collect --sweep`.
