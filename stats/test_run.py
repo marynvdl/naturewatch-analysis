@@ -287,3 +287,53 @@ def test_years_rim_equals_column_rim():
 def test_pressure_shape():
     assert run.PRESSURE_SHAPE["machine"] == "n2-highmem-2"
     assert run.PRESSURE_SHAPE["max_run_seconds"] == 3600 and run.PRESSURE_SHAPE["max_retries"] == 1
+
+
+# --- the sweep (Central African Units task 03) ---------------------------------
+
+
+def _row(bid, source="wdpca", vertices=1000, area=100.0):
+    return {"boundary_id": bid, "source_id": source, "vertices": vertices, "area_km2": area,
+            "bbox_west": 20, "bbox_south": 4, "bbox_east": 21, "bbox_north": 5}
+
+
+def test_a_sweep_selects_what_the_covers_do_not_hold():
+    rows = [_row("a"), _row("b", "car-sdat-2026"), _row("c", run.SWEEP_PILOT_SOURCE)]
+    assert [r["boundary_id"] for r in run.sweep_rows(rows, {"a"}, False)] == ["b", "c"]
+    assert [r["boundary_id"] for r in run.sweep_rows(rows, {"a"}, True)] == ["c"]
+    assert run.sweep_rows(rows, {"a", "b", "c"}, False) == []
+
+
+def test_a_sweep_has_one_task_for_each_share_of_work_up_to_the_parallel_limit():
+    assert run.sweep_tasks([_row("a")]) == 1
+    heavy = [_row(str(i), vertices=400_000) for i in range(20)]  # about 200 weight each
+    assert run.sweep_tasks(heavy[:2]) == 2
+    assert run.sweep_tasks(heavy) == run.PARALLEL
+
+
+def test_collect_after_a_sweep_keeps_every_covered_boundary():
+    old = {"cell_deg": 0.01, "boundaries": {"a": {"version": 1, "file": "boundaries/ledger-001-g0000.parquet"}}}
+    new = {"a": {"version": 2, "file": "boundaries/ledger-002-g0000.parquet"},
+           "b": {"version": 1, "file": "boundaries/ledger-002-g0000.parquet"}}
+    body = run.merged_covers(old, new)
+    assert body["boundaries"]["a"]["file"].endswith("ledger-001-g0000.parquet")
+    assert set(body["boundaries"]) == {"a", "b"}
+    assert body["sweeps"] == [{"files": 1}]
+    assert old["boundaries"].keys() == {"a"}  # the read copy is not changed
+
+
+def test_a_sweep_has_its_own_run_names(monkeypatch):
+    monkeypatch.setattr(run, "SWEEP", True)
+    monkeypatch.setattr(run, "KIND", "pressure")
+    assert run.run_name(False) == "pressure-002"
+    assert run.run_name(True, "ledger") == "ledger-002-pilot"
+    monkeypatch.setattr(run, "SWEEP", False)
+    assert run.run_name(False) == "pressure-001"
+
+
+def test_a_small_sweep_checks_each_place_once(monkeypatch):
+    monkeypatch.setattr(run, "SWEEP", True)
+    rows = [_row(str(i), area=float(i + 1)) for i in range(6)]
+    places = run.check_places(rows, False)
+    assert sorted(places["direct"]) == [str(i) for i in range(6)]
+    assert places["rim_pass"] == ["1", "2", "3", "4", "5"]

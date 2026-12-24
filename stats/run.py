@@ -21,6 +21,11 @@ With --columns pressure, each command works on the dominant-pressure run of task
 columns, run pressure-001. It keeps only the non-zero rows (a counted place with no row has 0 km2 of that class),
 and writes no covers: the task 05 run wrote them.
 
+With --sweep (Central African Units task 03), each command works on a sweep instead, run <columns>-002: the boundaries
+the first run would select that covers.json does not hold yet. The pressure sweep counts the ledger sweep's boundaries.
+Its pilot takes the sweep's Nord-Ubangi units. collect --sweep adds the sweep's boundaries to covers.json, and a sweep's
+load leaves the selections as they are.
+
 The database URL is read on Batch from secret naturewatch-facts-database-url. It is never printed or stored.
 """
 from __future__ import annotations
@@ -105,6 +110,9 @@ PRESSURE_CLASSES = sorted(int(code) for code in PRESSURE["classes"])
 PRESSURE_LUT = np.full(256, len(PRESSURE_CLASSES), dtype=np.int64)  # code -> band index; others to a dropped bin
 PRESSURE_LUT[PRESSURE_CLASSES] = np.arange(len(PRESSURE_CLASSES))
 KIND = "ledger"  # the laptop's column set, from --columns; a Batch task reads its plan's
+SWEEP = False  # from --sweep: run <columns>-002, the boundaries covers.json does not hold yet
+SWEEP_PILOT_SOURCE = "ssd-nuf-nord-ubangi"  # the six Nord-Ubangi units
+SWEEP_GROUP_WEIGHT = 300  # boundary_weight a sweep task; task 05 groups were about 1,470
 
 
 # --------------------------------------------------------------------------
@@ -187,6 +195,27 @@ def plan_groups(boundaries: list[dict], count: int) -> list[list[str]]:
 
 def group_name(index: int) -> str:
     return f"g{index:04d}"
+
+
+def sweep_rows(rows: list[dict], covered: set[str], pilot: bool) -> list[dict]:
+    """The selected boundaries covers.json does not hold; for the pilot, only those of the pilot's source."""
+    out = [r for r in rows if r["boundary_id"] not in covered]
+    if pilot:
+        out = [r for r in out if r.get("source_id") == SWEEP_PILOT_SOURCE]
+    return out
+
+
+def sweep_tasks(rows: list[dict]) -> int:
+    """One task for every SWEEP_GROUP_WEIGHT of work, at least one and at most PARALLEL."""
+    weight = sum(boundary_weight(r) for r in rows)
+    return max(1, min(PARALLEL, int(np.ceil(weight / SWEEP_GROUP_WEIGHT))))
+
+
+def merged_covers(body: dict, files: dict) -> dict:
+    """covers.json with a sweep's boundaries added. A boundary already covered keeps its entry."""
+    added = {bid: entry for bid, entry in files.items() if bid not in body["boundaries"]}
+    return {**body, "boundaries": {**body["boundaries"], **added},
+            "sweeps": [*body.get("sweeps", []), {"files": len(added)}]}
 
 
 @dataclass
@@ -760,12 +789,13 @@ def run_load(plan: dict, work: Path) -> None:
             for issue in issues:
                 for column in columns:
                     conn.execute(INSERT_ISSUE, (runs[column.id], issue["boundary_id"], issue["outcome"], issue["reason"]))
-            for column in columns:
-                for name, _fn in column.bands:
-                    stat, year = stat_of(column.id, name)
-                    conn.execute(SELECT_SQL, (stat, period_of(year, periods[column.id])[0], column.id, METHOD_ID))
-            if count_plan.get("columns", "ledger") == "ledger":
-                conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
+            if not count_plan.get("sweep"):  # a sweep counts with the selected sprouts and method
+                for column in columns:
+                    for name, _fn in column.bands:
+                        stat, year = stat_of(column.id, name)
+                        conn.execute(SELECT_SQL, (stat, period_of(year, periods[column.id])[0], column.id, METHOD_ID))
+                if count_plan.get("columns", "ledger") == "ledger":
+                    conn.execute(UNSELECT_SQL, (CROP_PERIOD,))
             conn.execute(FINISH_SQL, ("partial" if issues else "succeeded", list(runs.values())))
             if count_plan.get("columns", "ledger") == "ledger":
                 # The list reads a materialized copy of the 2024 cropland percent.
@@ -808,6 +838,7 @@ with vc as (
   order by boundary_id, checked_at desc
 )
 select b.id::text as boundary_id, b.place_id::text as place_id, b.version_number as version, p.place_type_id,
+  b.source_id,
   b.area_km2, b.bbox_west, b.bbox_south, b.bbox_east, b.bbox_north, vc.measured_value as vertices,
   vc.checked_at::text as vertex_checked_at
 from public.place_boundaries b
@@ -819,8 +850,16 @@ order by b.id
 """
 
 
-def run_name(pilot: bool) -> str:
-    return f"{KIND}-001-pilot" if pilot else f"{KIND}-001"
+def run_name(pilot: bool, kind: str | None = None) -> str:
+    name = f"{kind or KIND}-{'002' if SWEEP else '001'}"
+    return f"{name}-pilot" if pilot else name
+
+
+def read_covered() -> set[str]:
+    body = batch.read_record(COVERS + "covers.json")
+    if body is None:
+        raise SystemExit("covers.json is missing")
+    return set(body["boundaries"])
 
 
 def work_dir(pilot: bool) -> Path:
@@ -828,6 +867,8 @@ def work_dir(pilot: bool) -> Path:
 
 
 def command_select(pilot: bool) -> None:
+    if SWEEP:
+        return command_select_sweep(pilot)
     only = ""
     if pilot:
         stored = json.loads((ledger.DATA / "sa-stored.json").read_text())
@@ -838,6 +879,31 @@ def command_select(pilot: bool) -> None:
     selection["selected_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     folder = work_dir(pilot)
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "boundaries.json").write_text(json.dumps(rows) + "\n")
+    (folder / "selection.json").write_text(json.dumps(selection, indent=1) + "\n")
+    print(json.dumps(selection, indent=1))
+
+
+def command_select_sweep(pilot: bool) -> None:
+    folder = work_dir(pilot)
+    folder.mkdir(parents=True, exist_ok=True)
+    if KIND != "ledger":
+        # The same boundaries as the ledger sweep, so both runs count the same places.
+        source = WORK / run_name(pilot, "ledger")
+        for name in ("boundaries.json", "selection.json"):
+            (folder / name).write_text((source / name).read_text())
+        print(f"{KIND} sweep: the {len(json.loads((folder / 'boundaries.json').read_text()))} boundaries of {source.name}")
+        return
+    covered = read_covered()
+    rows = sweep_rows(ledger.query(BOUNDARIES_SQL.format(cap=VERTEX_CAP, only="")), covered, pilot)
+    if not rows:
+        raise SystemExit("covers.json holds every selected boundary: nothing to sweep")
+    latest = max(r["vertex_checked_at"] for r in rows)
+    selection = selection_of(rows, VERTEX_CAP, f"latest vertex_count, checked by {latest}", False)
+    selection["sweep"] = f"not in covers.json, which held {len(covered):,} boundaries"
+    if pilot:
+        selection["pilot"] = f"the sweep's boundaries of source {SWEEP_PILOT_SOURCE}"
+    selection["selected_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     (folder / "boundaries.json").write_text(json.dumps(rows) + "\n")
     (folder / "selection.json").write_text(json.dumps(selection, indent=1) + "\n")
     print(json.dumps(selection, indent=1))
@@ -870,7 +936,7 @@ def check_places(boundaries: list[dict], pilot: bool) -> dict:
     The pilot takes South Africa's places up to Kruger. The full run takes places outside South Africa up to
     5,000 km2 for the direct count, and ecoregions for the rim pass.
     """
-    if pilot:
+    if pilot or SWEEP:
         pool = sorted(boundaries, key=lambda b: float(b["area_km2"]))
         rim = pool[-5:]
     else:
@@ -880,7 +946,8 @@ def check_places(boundaries: list[dict], pilot: bool) -> dict:
         eco = sorted((b for b in boundaries if b["place_type_id"] == "ecoregion"), key=lambda b: float(b["vertices"]))
         rim = [eco[round(i * (len(eco) - 1) / 4)] for i in range(5)]
     direct = [pool[round(i * (len(pool) - 1) / 19)] for i in range(20)]
-    return {"direct": [b["boundary_id"] for b in direct], "rim_pass": [b["boundary_id"] for b in rim]}
+    direct_ids = list(dict.fromkeys(b["boundary_id"] for b in direct))  # a small sweep repeats places
+    return {"direct": direct_ids, "rim_pass": [b["boundary_id"] for b in rim]}
 
 
 def submit(plan: dict, name: str, tasks: int, parallel: int, approved: bool, shape: dict = SHAPE) -> None:
@@ -915,10 +982,10 @@ def count_plan(pilot: bool) -> dict:
         return json.loads(path.read_text())
     rows = json.loads((folder / "boundaries.json").read_text())
     selection = json.loads((folder / "selection.json").read_text())
-    groups = plan_groups(rows, 1 if pilot else TASKS)
+    groups = plan_groups(rows, 1 if pilot else (sweep_tasks(rows) if SWEEP else TASKS))
     stamp = datetime.now(timezone.utc)
     plan = {
-        "mode": "count", "run": run_name(pilot), "pilot": pilot, "columns": KIND,
+        "mode": "count", "run": run_name(pilot), "pilot": pilot, "columns": KIND, "sweep": SWEEP,
         "job": f"{run_name(pilot)}-count-{stamp:%Y%m%d%H%M}",
         "submitted": stamp.isoformat(timespec="seconds"),
         "code": code_commit(), "selection": selection, "groups": groups,
@@ -1123,10 +1190,16 @@ def command_collect() -> None:
     body = {"cell_deg": CELL_DEG, "grid": {"origin": [ledger.ORIGIN_X, ledger.ORIGIN_Y], "cell_pixels": K},
             "index": "index/<block>/*.parquet: cell_row, cell_col, boundary_id, version, sorted by cell",
             "code": plan["code"], "boundaries": files}
+    if SWEEP:
+        old = batch.read_record(COVERS + "covers.json")
+        if old is None:
+            raise SystemExit("covers.json is missing")
+        body = merged_covers(old, files)
+        body["sweeps"][-1].update({"run": plan["run"], "code": plan["code"]})
     local = work_dir(False) / "covers.json"
     local.write_text(json.dumps(body) + "\n")
     gcs.upload_with_gcloud(local, COVERS + "covers.json")
-    print(f"covers.json: {len(files):,} boundaries")
+    print(f"covers.json: {len(body['boundaries']):,} boundaries, {len(files):,} from {plan['run']}")
 
 
 def main() -> None:
@@ -1134,6 +1207,7 @@ def main() -> None:
     parser.add_argument("command", choices=("select", "submit", "run", "records", "pilotcheck", "check", "collect"))
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--columns", choices=sorted(COLUMN_SETS), default="ledger", help="the ledger run, or task 07's pressure run")
+    parser.add_argument("--sweep", action="store_true", help="run <columns>-002: what covers.json does not hold yet")
     parser.add_argument("--approved", action="store_true")
     parser.add_argument("--check", action="store_true", help="submit: the direct counts of the check places")
     parser.add_argument("--load", action="store_true", help="submit: the rows into the hosted database")
@@ -1142,8 +1216,9 @@ def main() -> None:
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"))
     parser.add_argument("--recipe", type=Path)  # the shared bootstrap's layout; not used
     args = parser.parse_args()
-    global KIND
+    global KIND, SWEEP
     KIND = args.columns
+    SWEEP = args.sweep
     if args.command == "select":
         command_select(args.pilot)
     elif args.command == "submit":
