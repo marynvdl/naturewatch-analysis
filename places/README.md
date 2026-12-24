@@ -162,6 +162,26 @@ Every tile is under 500 KB, within 1 KB of the 12 November build at each zoom.
 
 **Cost.** About 20 minutes on spot `e2-standard-8`, roughly $0.03 at my estimate of $0.10 an hour, plus cents of disk and logging. This is an estimate, not a bill. Storage is about 1 GB across the archive and its rollback copy, about $0.02 a month.
 
+## Contributed units, Central African Units task 03
+
+Approved by the user on 24 December 2026. The 147 contributed units of Central African Units task 02 replaced three WDPCA units, and Stats Ledger task 10 puts no pressure value in the tiles, so this rebuild draws them. Expected as on 19 December: about 26 minutes, about $0.04.
+
+First the 12 November rollback copy `v1/places.previous.pmtiles` (491,711,008 bytes) was deleted. Job `places-places-protected-areas-20261224174134`, `europe-west1`, command `submit --replace`, validation `none`, the image of 31 October. Status: `gcloud batch jobs describe places-places-protected-areas-20261224174134 --location=europe-west1 --project=nature-watch-387210`. Cancel: `gcloud batch jobs delete places-places-protected-areas-20261224174134 --location=europe-west1 --project=nature-watch-387210`.
+
+**Result: SUCCEEDED**, 17:41 to 18:15 UTC, no retry. Proof passed at every zoom 0 to 12. `Cache-Control: no-cache`, and the range request answered 206, in the job and again from the laptop. The 19 December build is the rollback copy.
+
+| Measure | Places |
+| --- | --- |
+| Places | 39,579, 38,969 with a cropland percent from the ledger (915 on 19 December) |
+| Bytes stored | 533,311,053 (509 MiB), 21,082,496 more than on 19 December |
+| Batch run duration | 1,958 s, of which about 13 minutes read the database |
+| Script wall time | 1,950 s |
+| Peak memory | 5,020,651,520 bytes (4.7 GiB) |
+| Present at zoom 0 and 1, 2, 3, 4 and 5 | 2,880; 6,550; 12,295; 22,463 |
+| Machine time | about 0.55 hours of spot `e2-standard-8`, about $0.05–0.06 |
+
+The archive grew mostly from the cropland percent that 38,000 more places now carry.
+
 ## Ecoregions, Ecoregions task 03
 
 Cropped laptop proof, 21 November 2026, against the local Supabase stack holding the 846 ecoregions from app Ecoregions task 01: `prove --recipe cookbook/recipes/places-ecoregions.yaml --bbox=29.5,-20.5,31.5,-19.5`. 5 ecoregions, 743,340 vertices. Proof passed at every zoom 0 to 12, with all 5 present from zoom 0. Archive 6,035,246 bytes, wall time 10.6 s, peak memory 689,487,872 bytes.
